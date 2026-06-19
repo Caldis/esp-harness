@@ -78,6 +78,15 @@ from esp_harness.core.parser import MAX_ARGS, tokenise_console_line
         # Multi-space + special punctuation inside JSON value.
         ('dash msg "{"hint":"rm -rf /tmp/foo  -- be careful"}"',
          ["dash", "msg", '{"hint":"rm -rf /tmp/foo  -- be careful"}']),
+        # Backslash-escaped quote FOLLOWED BY A SPACE inside the JSON value.
+        # This is the case that truncated the token before the backslash-aware
+        # fix: `\" ` looked like a closing quote (quote + whitespace). The
+        # escape must be passed through verbatim so tiny_json can decode it.
+        # Real-world trigger: a tool summary like `$ echo "hi" world`.
+        (r'dash snapshot "{"m":"a \" b"}"',
+         ["dash", "snapshot", r'{"m":"a \" b"}']),
+        (r'dash event "{"text":"run \"make test\" now"}"',
+         ["dash", "event", r'{"text":"run \"make test\" now"}']),
 
         # ── empty quoted token ────────────────────────────────────
         ('cmd ""',                            ["cmd", ""]),

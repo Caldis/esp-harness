@@ -196,9 +196,10 @@ static void dispatch_line(char *line)
     /* Tokenise — whitespace-separated, with double-quote support so
      * values containing spaces / apostrophes (e.g. wifi connect
      * ssid="My Wi-Fi") survive as a single argv entry. Quotes are
-     * stripped in-place; backslash-escaping is intentionally NOT
-     * supported (keeps the parser tiny — use a different separator if
-     * you need a literal `"` in a value, which has never come up).
+     * stripped in-place. Inside a quote-leading token, backslash escapes
+     * (\") are passed through verbatim so JSON payloads with escaped
+     * quotes survive intact (the JSON layer decodes them). Legacy
+     * unquoted tokens keep the simple no-escape behaviour.
      */
     console_args_t args = { .argc = 0 };
     while (*p && args.argc < CONSOLE_MAX_ARGS) {
@@ -213,6 +214,20 @@ static void dispatch_line(char *line)
         }
         while (*p) {
             if (!in_quote && (*p == ' ' || *p == '\t')) break;
+            if (quoted_token && *p == '\\' && *(p + 1) != '\0') {
+                /* Escaped byte inside a quote-leading token: copy the
+                 * backslash AND the next byte verbatim so an escaped quote
+                 * (\") is never mistaken for the closing delimiter. Without
+                 * this, a JSON payload value containing `\" ` (escaped quote
+                 * followed by whitespace, e.g. a tool summary like
+                 * `$ echo "hi" world`) truncated the token mid-string and the
+                 * snapshot was rejected as malformed JSON. The JSON layer
+                 * (tiny_json) decodes the escape later; this matches
+                 * tiny_json/skip_value's existing backslash awareness. */
+                *out++ = *p++;   /* backslash */
+                *out++ = *p++;   /* escaped byte */
+                continue;
+            }
             if (*p == '"') {
                 /* For quoted tokens, ONLY the matching close-quote terminates;
                  * inner `"` are passed through verbatim (essential for JSON

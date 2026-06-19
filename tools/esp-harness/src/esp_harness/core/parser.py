@@ -56,8 +56,10 @@ def tokenise_console_line(line: str) -> list[str]:
     - An empty (or all-whitespace) line returns ``[]``.
     - Tokens that LEAD with ``"`` preserve every inner ``"`` literally
       until the matching close-quote at end-of-token (whitespace or
-      end-of-line). This is the G-7 contract that lets nested JSON
-      payloads survive the parser.
+      end-of-line). Backslash escapes (``\\"``) are passed through
+      verbatim and do NOT close the token. This is the G-7 contract that
+      lets nested JSON payloads (including values with escaped quotes)
+      survive the parser.
     - Tokens that do NOT lead with ``"`` use the legacy
       toggle-on-any-quote behaviour (so ``wifi connect ssid="My AP"``
       still works).
@@ -96,6 +98,16 @@ def tokenise_console_line(line: str) -> list[str]:
             ch = line[p]
             if not in_quote and ch in (" ", "\t"):
                 break
+            if quoted_token and ch == "\\" and p + 1 < end:
+                # Escaped byte inside a quote-leading token: keep the backslash
+                # AND the next byte verbatim so an escaped quote (\") is never
+                # mistaken for the closing delimiter (the JSON layer decodes it).
+                # Matches the C tokeniser + tiny_json/skip_value backslash
+                # awareness; without it a JSON value with `\" ` truncated.
+                out.append(ch)
+                out.append(line[p + 1])
+                p += 2
+                continue
             if ch == '"':
                 if quoted_token:
                     nx = line[p + 1] if p + 1 < end else ""
