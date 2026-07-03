@@ -24,30 +24,61 @@
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "freertos/queue.h"
 
 static const char *TAG = "console";
 
 static const console_cmd_t *s_registry[CONSOLE_MAX_COMMANDS];
 static int s_registry_n = 0;
 
+/* Async EVT queue ─────────────────────────────────────────────────────
+ *
+ * EVT lines are emitted from ARBITRARY tasks — the LVGL render task (scene
+ * changes, heap watchdog), the button task (permission decisions), etc. The
+ * underlying stdout write BLOCKS when the USB host isn't draining (bridge down
+ * or wedged). If that block happens on the LVGL task while it holds the display
+ * lock, the render loop stalls past the 300 ms interrupt watchdog → panic →
+ * reboot; repeated reboots wedge the USB endpoint (host sees it "stop
+ * functioning") and the only recovery was a physical replug.
+ *
+ * Fix: console_send_evt() NEVER writes inline. It formats the line and drops it
+ * on a fixed queue; the console task (which holds no UI lock and is time-
+ * insensitive) drains the queue and does the actual, possibly-blocking, TX.
+ * A full queue drops the oldest EVT rather than block the caller — EVTs are
+ * best-effort telemetry, never worth stalling a UI/button task for. This makes
+ * the device self-heal: a dead host can never freeze rendering, so it never
+ * reboots itself into a wedged-USB state. */
+#define EVT_MSG_MAX     160
+#define EVT_QUEUE_LEN   16
+typedef struct { char s[EVT_MSG_MAX]; } evt_msg_t;
+static QueueHandle_t s_evt_queue = NULL;
+
 /* ── Reply helpers ──────────────────────────────────────────────────── */
+
+/* Write one framed line to stdout. MAY block if the host isn't draining — only
+ * ever called on the console task (command replies) or the EVT drain, never on
+ * a UI/button task holding a lock. */
+static void write_line(const char *prefix, const char *body)
+{
+    /* Single fwrite for atomicity vs interleaved log lines is best-effort
+     * (ESP_LOG also uses stdout). The "OK:" prefix on its own line is the
+     * reliable framing. */
+    fputs(prefix, stdout);
+    fputs(body, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
 
 static void vreply(const char *prefix, const char *fmt, va_list ap)
 {
     char buf[CONSOLE_MAX_LINE];
     int n = vsnprintf(buf, sizeof(buf), fmt, ap);
     if (n < 0) {
-        n = 0;
+        buf[0] = '\0';
     } else if ((size_t)n >= sizeof(buf)) {
-        n = sizeof(buf) - 1;
+        buf[sizeof(buf) - 1] = '\0';
     }
-    /* Single fwrite for atomicity vs interleaved log lines is best-effort
-     * (ESP_LOG also uses stdout). The "OK:" prefix on its own line is the
-     * reliable framing. */
-    fputs(prefix, stdout);
-    fwrite(buf, 1, n, stdout);
-    fputc('\n', stdout);
-    fflush(stdout);
+    write_line(prefix, buf);
 }
 
 void console_reply_ok(const char *fmt, ...)
@@ -58,9 +89,39 @@ void console_reply_err(const char *fmt, ...)
 {
     va_list ap; va_start(ap, fmt); vreply("ERR: ", fmt, ap); va_end(ap);
 }
+
+/* Drain queued EVTs onto the wire. Called only from the console task. */
+static void console_drain_evts(void)
+{
+    if (s_evt_queue == NULL) return;
+    evt_msg_t m;
+    while (xQueueReceive(s_evt_queue, &m, 0) == pdTRUE) {
+        write_line("EVT: ", m.s);
+    }
+}
+
 void console_send_evt(const char *fmt, ...)
 {
-    va_list ap; va_start(ap, fmt); vreply("EVT: ", fmt, ap); va_end(ap);
+    evt_msg_t m;
+    va_list ap; va_start(ap, fmt);
+    int n = vsnprintf(m.s, sizeof(m.s), fmt, ap);
+    va_end(ap);
+    if (n < 0) m.s[0] = '\0';
+
+    if (s_evt_queue != NULL) {
+        /* Non-blocking enqueue. If the queue is full (host stalled and EVTs
+         * piling up), drop the OLDEST to make room — telemetry currency beats
+         * completeness, and we must NEVER block the calling task. */
+        if (xQueueSend(s_evt_queue, &m, 0) != pdTRUE) {
+            evt_msg_t discard;
+            (void)xQueueReceive(s_evt_queue, &discard, 0);
+            (void)xQueueSend(s_evt_queue, &m, 0);
+        }
+        return;
+    }
+    /* Pre-init (queue not created yet): only reached during very early boot,
+     * before any UI task exists, so a direct write can't stall the UI. */
+    write_line("EVT: ", m.s);
 }
 
 void console_begin_payload(const char *tag, const char *meta)
@@ -308,6 +369,9 @@ static void console_task(void *arg)
     uint8_t buf[64];
 
     while (1) {
+        /* Flush any EVTs other tasks enqueued since the last pass. Done here,
+         * on the console task, so a blocking TX never stalls a UI/button task. */
+        console_drain_evts();
         int n = usb_serial_jtag_read_bytes(buf, sizeof(buf), pdMS_TO_TICKS(200));
         for (int i = 0; i < n; ++i) {
             uint8_t c = buf[i];
@@ -346,6 +410,12 @@ void console_protocol_init(void)
     console_protocol_register(&s_builtin_ping);
     console_protocol_register(&s_builtin_help);
     console_protocol_register(&s_builtin_reset);
+
+    /* Create the async EVT queue BEFORE the task starts so any EVT emitted
+     * during early boot is buffered rather than written inline. */
+    if (s_evt_queue == NULL) {
+        s_evt_queue = xQueueCreate(EVT_QUEUE_LEN, sizeof(evt_msg_t));
+    }
 
     xTaskCreate(console_task, "console", 8192, NULL, 5, NULL);
 }
