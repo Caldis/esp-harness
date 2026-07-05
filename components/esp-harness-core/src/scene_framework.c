@@ -128,16 +128,28 @@ void scene_fw_show(int idx)
 
     scene_t *next = s_scenes[idx];
 
-    /* Bring next to top of stack & make visible (transparent). */
+    /* Bring next to top of stack & make visible (transparent).
+     *
+     * Kill any crossfade still running on this container FIRST: if the
+     * user bounces A→B→A faster than FADE_MS, A's old fade-out (whose
+     * exec_cb hides the container at opa 0 — a DIFFERENT exec_cb, so
+     * lv_anim_start below does not replace it) would complete mid
+     * fade-in and hide the now-current scene: a permanently black
+     * panel until the next switch. */
     lv_obj_move_foreground(next->container);
+    lv_anim_delete(next->container, hide_anim_cb);
+    lv_anim_delete(next->container, show_anim_cb);
     lv_obj_clear_flag(next->container, LV_OBJ_FLAG_HIDDEN);
     if (next->on_show) next->on_show(next);
 
-    /* Fade-in next. */
+    /* Fade-in next — from its LIVE opa, so re-entering mid fade-out
+     * continues smoothly instead of flashing to transparent. */
     lv_anim_t a_in;
     lv_anim_init(&a_in);
     lv_anim_set_var(&a_in, next->container);
-    lv_anim_set_values(&a_in, LV_OPA_TRANSP, LV_OPA_COVER);
+    lv_anim_set_values(&a_in,
+                       lv_obj_get_style_opa(next->container, LV_PART_MAIN),
+                       LV_OPA_COVER);
     lv_anim_set_duration(&a_in, FADE_MS);
     lv_anim_set_path_cb(&a_in, lv_anim_path_ease_in_out);
     lv_anim_set_exec_cb(&a_in, show_anim_cb);
@@ -145,11 +157,16 @@ void scene_fw_show(int idx)
 
     if (prev >= 0) {
         scene_t *p = s_scenes[prev];
-        /* Fade-out prev. */
+        /* Fade-out prev — same discipline: drop a leftover fade-in and
+         * start from the live opa. */
+        lv_anim_delete(p->container, show_anim_cb);
+        lv_anim_delete(p->container, hide_anim_cb);
         lv_anim_t a_out;
         lv_anim_init(&a_out);
         lv_anim_set_var(&a_out, p->container);
-        lv_anim_set_values(&a_out, LV_OPA_COVER, LV_OPA_TRANSP);
+        lv_anim_set_values(&a_out,
+                           lv_obj_get_style_opa(p->container, LV_PART_MAIN),
+                           LV_OPA_TRANSP);
         lv_anim_set_duration(&a_out, FADE_MS);
         lv_anim_set_path_cb(&a_out, lv_anim_path_ease_in_out);
         lv_anim_set_exec_cb(&a_out, hide_anim_cb);
