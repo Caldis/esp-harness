@@ -63,6 +63,7 @@ def _run_step(name: str, cfg, args) -> int:
         import types
         ba = types.SimpleNamespace(
             project=str(cfg.config_path), json=False, verbose=False,
+            quiet=False,
         )
         return cmd_build.run(ba, fake_output)
 
@@ -71,7 +72,7 @@ def _run_step(name: str, cfg, args) -> int:
         import types
         fa = types.SimpleNamespace(
             project=str(cfg.config_path), port=cfg.port, baud=460800,
-            json=False, verbose=False,
+            json=False, verbose=False, quiet=False,
         )
         return cmd_flash.run(fa, fake_output)
 

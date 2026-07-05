@@ -31,8 +31,11 @@ def run(args: argparse.Namespace, output: Output) -> int:
     from esp_harness.commands import screenshot as cmd_screenshot
     import types
 
+    # Mirror screenshot's full argparse surface: out must be a Path (it
+    # calls .resolve()), and baud/timeout must exist with their CLI
+    # defaults (timeout=None → auto-scale).
     fake_args = types.SimpleNamespace(
-        port=port, out=str(out_full), size=128,
+        port=port, out=out_full, size=128, baud=115200, timeout=None,
         json=getattr(args, "json", False),
         verbose=getattr(args, "verbose", False),
     )
