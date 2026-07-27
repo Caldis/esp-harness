@@ -17,6 +17,7 @@
 #include "harness/bsp_iface.h"   /* minimal BSP surface — see header */
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
+#include "esp_system.h"
 
 /* ── ?stat ─────────────────────────────────────────────────────────── */
 
@@ -59,6 +60,29 @@ void harness_stat_bind_display(lv_display_t *disp)
     lv_display_add_event_cb(disp, frame_event_cb, LV_EVENT_RENDER_READY, NULL);
 }
 
+/* Why the device last restarted. A crash that is only reproducible by
+ * hand is nearly impossible to classify from the host: the panic text
+ * goes out on the wire at crash time, and nobody is listening then. The
+ * reset reason SURVIVES the reboot, so it can be asked for afterwards —
+ * and it already splits the search space three ways (panic vs task
+ * watchdog vs brownout) before any backtrace work starts. */
+static const char *reset_reason_str(void)
+{
+    switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "poweron";
+    case ESP_RST_EXT:      return "ext";
+    case ESP_RST_SW:       return "sw";
+    case ESP_RST_PANIC:    return "panic";
+    case ESP_RST_INT_WDT:  return "int_wdt";
+    case ESP_RST_TASK_WDT: return "task_wdt";
+    case ESP_RST_WDT:      return "wdt";
+    case ESP_RST_DEEPSLEEP: return "deepsleep";
+    case ESP_RST_BROWNOUT: return "brownout";
+    case ESP_RST_SDIO:     return "sdio";
+    default:               return "unknown";
+    }
+}
+
 static int cmd_stat(const console_args_t *args)
 {
     (void)args;
@@ -71,19 +95,20 @@ static int cmd_stat(const console_args_t *args)
     const scene_t *cur = scene_fw_current();
     int idx            = scene_fw_current_index();
 
-    char buf[256];
+    char buf[320];
     snprintf(buf, sizeof(buf),
              "{\"fps\":%.1f,\"frame\":%" PRIu32 ","
              "\"heap_free\":%u,\"heap_min\":%u,\"psram_free\":%u,"
              "\"int_free\":%u,\"int_largest\":%u,"
              "\"uptime_ms\":%" PRId64 ","
-             "\"scene_idx\":%d,\"scene_id\":\"%s\",\"scene_count\":%d}",
+             "\"scene_idx\":%d,\"scene_id\":\"%s\",\"scene_count\":%d,"
+             "\"reset_reason\":\"%s\"}",
              s_fps_cached, s_frame_count,
              (unsigned)heap_free, (unsigned)heap_min, (unsigned)psram_free,
              (unsigned)int_free, (unsigned)int_largest,
              uptime_us / 1000,
              idx, cur ? cur->id : "-",
-             scene_fw_count());
+             scene_fw_count(), reset_reason_str());
     console_reply_ok("%s", buf);
     return 0;
 }
