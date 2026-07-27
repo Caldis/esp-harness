@@ -36,6 +36,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "esp_timer.h"
 
 /* ── base64 ──────────────────────────────────────────────────────── */
 
@@ -130,6 +131,9 @@ static void do_snapshot_async(void *user)
  * Aurora board has 8 MB external + 512 KB internal) — but the firmware
  * caps at the active screen dimensions anyway, so a `w=2048` request
  * downgrades to whatever the panel actually is. */
+/* Emit-loop yield interval — see the comment at the emit loop. */
+#define DUMP_YIELD_US      (200 * 1000)
+
 #define DUMP_TARGET_W_MIN  32
 #define DUMP_TARGET_W_MAX  2048
 
@@ -276,10 +280,28 @@ static int cmd_dump(const console_args_t *args)
         meta, requested_w, target_w, clamp_reason);
     console_begin_payload("DUMP", meta);
 
-    /* 48 input bytes per 64-char output line. */
+    /* 48 input bytes per 64-char output line.
+     *
+     * The emit loop MUST yield periodically. A full-panel dump is ~9000
+     * lines / ~590 KB over USB-CDC and takes ~5 s; the task watchdog
+     * fires at 5 s and watches BOTH idle tasks, so a loop that never
+     * blocks starves idle and reboots the device right at the finish
+     * line. That was the long-standing "full-size screenshot rides the
+     * TWDT edge — any extra render load mid-dump reboots the device"
+     * hazard. Its real cost was not the occasional reboot: it meant
+     * nobody could verify at panel resolution, so visual bugs that only
+     * show at 1:1 (clipped glyphs, few-px misalignment) stayed invisible
+     * behind downsampled captures.
+     *
+     * Yield on ELAPSED TIME, not on a line count — the cost then scales
+     * with how slow the link actually is instead of with resolution. At
+     * 200 ms a 5 s dump yields ~25 times and adds ~0.25 s while
+     * guaranteeing idle runs at least every ~210 ms, a 20x margin inside
+     * the 5 s timeout. A 128 px dump yields once or twice. */
     const uint8_t *p = (const uint8_t *)small;
     size_t left = out_bytes;
     char line[72];
+    int64_t last_yield_us = esp_timer_get_time();
     while (left > 0) {
         size_t chunk = left >= 48 ? 48 : left;
         int line_len = 0;
@@ -294,6 +316,13 @@ static int cmd_dump(const console_args_t *args)
         fwrite(line, 1, line_len, stdout);
         p += chunk;
         left -= chunk;
+
+        int64_t now_us = esp_timer_get_time();
+        if (now_us - last_yield_us >= DUMP_YIELD_US) {
+            fflush(stdout);     /* never hand over a half-written line */
+            vTaskDelay(1);      /* one tick — long enough for idle to run */
+            last_yield_us = now_us;
+        }
     }
     fflush(stdout);
     console_end_payload("DUMP");

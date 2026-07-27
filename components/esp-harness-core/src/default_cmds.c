@@ -42,6 +42,23 @@ void harness_record_frame(void)
     }
 }
 
+/* Real frame source: LV_EVENT_RENDER_READY fires once per refresh cycle
+ * that actually rasterised something. Refresh cycles with no dirty area
+ * send REFR_START/READY but never RENDER_*, so idle spin doesn't inflate
+ * the count — fps here means "repaints per second", which is what a
+ * frame-rate number is supposed to mean. */
+static void frame_event_cb(lv_event_t *e)
+{
+    (void)e;
+    harness_record_frame();
+}
+
+void harness_stat_bind_display(lv_display_t *disp)
+{
+    if (!disp) return;
+    lv_display_add_event_cb(disp, frame_event_cb, LV_EVENT_RENDER_READY, NULL);
+}
+
 static int cmd_stat(const console_args_t *args)
 {
     (void)args;

@@ -30,6 +30,8 @@
  */
 #pragma once
 
+#include "lvgl.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -39,19 +41,30 @@ extern "C" {
  * non-LVGL task. */
 void harness_default_register(void);
 
-/* Bump the per-frame counter feeding ?stat's fps field. Call this once
- * per LVGL frame, typically from a lv_timer at ~30 Hz:
+/* Feed ?stat's fps from REAL rendered frames. Call once at startup with
+ * the display; every LVGL refresh that actually rasterised something
+ * counts as one frame.
  *
- *     static void frame_cb(lv_timer_t *t) {
- *         (void)t;
- *         harness_record_frame();
- *     }
- *     lv_timer_create(frame_cb, 33, NULL);
+ *     harness_stat_bind_display(bsp_display_start());
  *
- * fps recomputes every 500 ms over a sliding window. Without this call
- * ?stat's fps field reads 0 — everything else (heap / scene_idx / uptime)
- * still works.
- */
+ * USE THIS, not a timer. The previous guidance here was to call
+ * harness_record_frame() from `lv_timer_create(frame_cb, 33, NULL)` —
+ * i.e. a 33 ms timer counting itself. That reports ~30 fps by
+ * construction no matter what the panel does, and it stays at ~30 while
+ * the renderer is actually managing 10. A metric that cannot fail is
+ * worse than no metric: it was believed during a frame-rate
+ * investigation and sent it down the wrong path (the real rate was
+ * 10-15 fps and the ceiling was the refresh period, neither of which
+ * that number could ever show).
+ *
+ * fps recomputes every 500 ms over a sliding window. Without a source
+ * bound, ?stat's fps reads 0 — everything else still works. */
+void harness_stat_bind_display(lv_display_t *disp);
+
+/* Manual frame tick — the escape hatch for renderers that don't drive an
+ * lv_display (custom blit loops, simulators). Prefer
+ * harness_stat_bind_display(). Never drive this from a fixed-period
+ * timer: you'd be measuring the timer, not the renderer. */
 void harness_record_frame(void);
 
 #ifdef __cplusplus
