@@ -79,8 +79,18 @@ def _run_step(name: str, cfg, args) -> int:
     if name == "verify":
         from esp_harness.commands import verify as cmd_verify
         import types
+        # Capture-only. `cycle` runs after every flash, and a golden diff
+        # here would fail on every run for legitimate reasons (the clock
+        # advanced, the agent count changed) — a check that cries wolf on
+        # every build gets switched off, and then it protects nothing.
+        # The post-flash question is "did the device come back and render",
+        # which a successful capture answers. Golden diffing is an explicit
+        # step: `esp-harness verify` on its own, with --update-golden when
+        # the change was intended.
         va = types.SimpleNamespace(
             port=cfg.port, out=".harness/latest.png",
+            golden=None, update_golden=False, no_golden=True,
+            tolerance=1.5, size=466,
             json=False, verbose=False,
         )
         return cmd_verify.run(va, fake_output)
