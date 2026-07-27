@@ -86,7 +86,8 @@ def _run_snapshot(binary: Path, scene_idx: int, out: Path, ms: int) -> tuple[boo
         "--snapshot", str(out.resolve()),
     ]
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=ms / 1000 + 10)
+        proc = subprocess.run(cmd, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=ms / 1000 + 10)
     except subprocess.TimeoutExpired:
         return False, "timed out"
     if proc.returncode != 0:

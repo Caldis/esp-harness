@@ -310,6 +310,14 @@ class SessionHandle:
         # created by attach_queue(); they receive ONLY events that
         # arrive after attachment.
         self._extra_queues: list[queue.Queue[ReplyEvent]] = []
+        # Unexpected-disconnect callbacks (on_close). Fired by the
+        # reader thread when the transport dies UNDERNEATH us (USB
+        # yank, device reboot re-enumerating the port) — NOT on a
+        # deliberate close(). Lets consumers start reconnecting the
+        # moment the port vanishes instead of waiting for their next
+        # write to fail (the agent-dashboard bridge waited up to a
+        # full keepalive period before noticing).
+        self._close_cbs: list[Callable[[], None]] = []
 
     # ── lifecycle ─────────────────────────────────────────────────
     def open(self) -> None:
@@ -455,6 +463,26 @@ class SessionHandle:
         """
         self.on_event(cb, kinds=frozenset({"err"}))
 
+    def on_close(self, cb: Callable[[], None]) -> None:
+        """Register a callback for UNEXPECTED transport loss.
+
+        Fires from the reader thread when the port dies underneath the
+        session (USB unplug, device reset re-enumerating the port).
+        Does NOT fire on a deliberate :meth:`close`. Callbacks must be
+        quick and exception-safe habits apply — a raise is swallowed.
+        """
+        with self._lock:
+            self._close_cbs.append(cb)
+
+    def _notify_close(self) -> None:
+        with self._lock:
+            cbs = list(self._close_cbs)
+        for cb in cbs:
+            try:
+                cb()
+            except Exception:
+                pass
+
     # ── reader thread ────────────────────────────────────────────
     def _read_loop(self) -> None:
         try:
@@ -464,8 +492,12 @@ class SessionHandle:
                 except TransportError:
                     if not self._stop.is_set():
                         # Mark closed but let close() finish the
-                        # subscriber drain.
+                        # subscriber drain. This is an UNEXPECTED loss
+                        # (deliberate close() sets _stop first) — tell
+                        # on_close subscribers so they can reconnect
+                        # immediately instead of on their next write.
                         self._closed = True
+                        self._notify_close()
                     return
                 if not chunk:
                     continue
@@ -479,6 +511,8 @@ class SessionHandle:
             # NEVER let the reader die unhandled — the consumer would
             # silently stop getting events.
             self._closed = True
+            if not self._stop.is_set():
+                self._notify_close()
 
     def _dispatch(self, evt: ReplyEvent) -> None:
         with self._lock:

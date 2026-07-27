@@ -224,7 +224,8 @@ def decode_text(
         cmd = [a2l, "-pfiaC", "-e", str(elf_path)] + code_addrs
         try:
             result = subprocess.run(
-                cmd, env=env, capture_output=True, text=True, timeout=timeout
+                cmd, env=env, capture_output=True, text=True,
+                encoding="utf-8", errors="replace", timeout=timeout
             )
         except (FileNotFoundError, subprocess.TimeoutExpired):
             continue

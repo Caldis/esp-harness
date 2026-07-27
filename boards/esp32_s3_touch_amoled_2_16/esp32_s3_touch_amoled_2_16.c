@@ -523,11 +523,28 @@ static lv_display_t *bsp_display_lcd_init(const bsp_display_cfg_t *cfg)
             .rotation = cfg->rotation,
             .hor_res = BSP_LCD_H_RES,
             .ver_res = BSP_LCD_V_RES,
-            .buffer_height = 28,               /* was 50; halved to ~26 KB
-                                                * double-buffered so internal
-                                                * SRAM has room for WiFi+BLE
-                                                * static buffers when both
-                                                * radios are enabled. */
+            .buffer_height = 56,               /* v6.3, measurement-driven.
+                                                * LVGL partial rendering chops
+                                                * each refresh into ceil(dirty_h
+                                                * / buffer_height) chunks and
+                                                * re-walks + re-rasterises every
+                                                * overlapping object ONCE PER
+                                                * CHUNK. At 28 rows a full-height
+                                                * dirty area costs 17 tree walks;
+                                                * at 56 it costs 9. Rendering is
+                                                * ~98% of the frame budget on
+                                                * this board (QSPI flush wait
+                                                * measured at 0.2-0.6 ms vs
+                                                * 20-43 ms of rasterising), so
+                                                * chunk count is worth RAM.
+                                                * Cost: 480*56*2 = 53.8 KB per
+                                                * buffer, 107.5 KB double —
+                                                * internal heap has ~186 KB free
+                                                * / 104 KB largest block at the
+                                                * time this is allocated.
+                                                * (Was 28: halved from an
+                                                * original 50 to leave room for
+                                                * WiFi+BLE static buffers.) */
             .use_psram = false,                /* SRAM, not PSRAM — DMA path */
             .enable_ppa_accel = false,
             .require_double_buffer = true,

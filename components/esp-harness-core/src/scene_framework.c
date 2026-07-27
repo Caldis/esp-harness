@@ -185,6 +185,40 @@ void scene_fw_show(int idx)
     }
 }
 
+void scene_fw_show_instant(int idx)
+{
+    if (s_count == 0) return;
+    idx = ((idx % s_count) + s_count) % s_count;
+    if (idx == s_current) return;
+
+    int prev = s_current;
+    s_current = idx;
+    scene_t *next = s_scenes[idx];
+
+    /* Same anim hygiene as scene_fw_show: a leftover crossfade exec_cb
+     * must never resurface and hide the now-current container. */
+    lv_obj_move_foreground(next->container);
+    lv_anim_delete(next->container, hide_anim_cb);
+    lv_anim_delete(next->container, show_anim_cb);
+    lv_obj_clear_flag(next->container, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_style_opa(next->container, LV_OPA_COVER, 0);
+    if (next->on_show) next->on_show(next);
+
+    if (prev >= 0) {
+        scene_t *p = s_scenes[prev];
+        lv_anim_delete(p->container, show_anim_cb);
+        lv_anim_delete(p->container, hide_anim_cb);
+        lv_obj_set_style_opa(p->container, LV_OPA_TRANSP, 0);
+        lv_obj_add_flag(p->container, LV_OBJ_FLAG_HIDDEN);
+        if (p->on_hide) p->on_hide(p);
+    }
+
+    ESP_LOGI(TAG, "show scene %d (%s) instant", idx, next->id);
+    if (s_change_listener) {
+        s_change_listener(idx, next);
+    }
+}
+
 void scene_fw_next(void) { scene_fw_show(s_current + 1); }
 void scene_fw_prev(void) { scene_fw_show(s_current - 1); }
 

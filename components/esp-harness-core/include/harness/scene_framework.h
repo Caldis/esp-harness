@@ -70,6 +70,14 @@ void scene_fw_register(scene_t *scene);
 /* Switch to scene by index (mod count). Triggers a brief crossfade. */
 void scene_fw_show(int idx);
 
+/* Switch with NO crossfade: prev is hidden and next shown at full
+ * opacity within one call. Built for consumer-side transition managers
+ * that choreograph their own per-element exit/enter animations and
+ * perform the actual switch on an all-black frame — a full-screen
+ * widget-opa crossfade there is both invisible and a per-frame
+ * layer-compositing tax (it visibly "scans" on slow SPI panels). */
+void scene_fw_show_instant(int idx);
+
 /* Convenience: next / previous with wrap. */
 void scene_fw_next(void);
 void scene_fw_prev(void);

@@ -70,6 +70,8 @@ def _get_idf_env() -> dict[str, str]:
             ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
         )
     except FileNotFoundError as e:
@@ -150,6 +152,8 @@ def run_idf(
         cwd=str(project_dir),
         env=env,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         capture_output=capture,
         timeout=timeout,
         check=False,
@@ -177,6 +181,8 @@ def run_idf_streaming(
         cwd=str(project_dir),
         env=env,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         bufsize=1,

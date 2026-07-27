@@ -40,7 +40,8 @@ def _which_or_eim(exe_name: str, eim_glob: str | None = None) -> tuple[str | Non
     if not p:
         return None, None
     try:
-        out = subprocess.run([p, "--version"], capture_output=True, text=True, timeout=5)
+        out = subprocess.run([p, "--version"], capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=5)
         v = (out.stdout + out.stderr).splitlines()[0].strip() if (out.stdout or out.stderr) else ""
         return p, v
     except Exception:
@@ -120,7 +121,8 @@ def _check_mingw() -> dict:
         if scoop_gcc.exists():
             p = str(scoop_gcc)
             try:
-                out = subprocess.run([p, "--version"], capture_output=True, text=True, timeout=5)
+                out = subprocess.run([p, "--version"], capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace", timeout=5)
                 v = out.stdout.splitlines()[0]
             except Exception:
                 v = ""
