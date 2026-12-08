@@ -180,6 +180,30 @@ class PosixIdfRunner:
     def build_subprocess_env(self) -> dict[str, str]:
         return dict(self._environment())
 
+    def run_idf(
+        self,
+        args: list[str],
+        *,
+        project_dir: Path | str,
+        capture: bool = True,
+        timeout: int | None = None,
+        extra_env: dict[str, str] | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        env = self.build_subprocess_env()
+        if extra_env:
+            env.update(extra_env)
+        return subprocess.run(
+            [str(self.get_python_exe()), str(self.get_idf_py()), *(str(a) for a in args)],
+            cwd=str(project_dir),
+            env=env,
+            capture_output=capture,
+            timeout=timeout,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+
 
 def _find_eim_profile() -> Path:
     override = os.environ.get("ESP_HARNESS_EIM_PROFILE")
