@@ -86,13 +86,17 @@ def check_cross_platform(
                 stripped = ln.strip()
                 if stripped.startswith("#"):
                     continue
-                if "sys.platform" in ln and "win32" in ln:
+                if ("sys.platform" in ln and "win32" in ln) or ("os.name" in ln and "nt" in ln):
                     in_win_guard = True
                     continue
                 if in_win_guard and ln and not ln[0].isspace():
                     in_win_guard = False
                 if _UNGUARDED_WIN_IMPORT_RE.match(ln) and not in_win_guard:
                     findings.append(HygieneFinding("cross-platform", rel, idx, f"unguarded win32 import: {stripped}"))
+
+            # Skip test files for literal path/port fixtures
+            if py.name.startswith("test_") or py.name.endswith("_test.py"):
+                continue
 
             # 2. Real string literals (ignores comments and docstrings)
             for lineno, val in _ast_string_literals(source):
