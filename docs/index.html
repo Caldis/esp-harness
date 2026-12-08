@@ -3,611 +3,1136 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>esp-harness — AI-driven dev-loop scaffold for ESP-IDF + LVGL</title>
-<meta name="description" content="A reusable C component + Python CLI + reference firmware + host LVGL simulator. Drop into any ESP-IDF + LVGL project for the AI dev loop: structured console, manifest discovery, sim diff, bench compare.">
+<title>esp-harness | Modular ESP-IDF Engineering Foundation</title>
+<meta name="description" content="Modular ESP-IDF C components, cross-platform Python CLI, and hardware verification gates for AI-driven ESP32 firmware development.">
 <meta property="og:title" content="esp-harness">
-<meta property="og:description" content="AI-driven dev-loop scaffold for ESP-IDF + LVGL projects">
-<meta property="og:image" content="brand/social-card.svg">
+<meta property="og:description" content="Modular ESP-IDF C components, Python CLI, and hardware verification gates.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://caldis.github.io/esp-harness/">
-<meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="brand/favicon.svg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght,SOFT,WONK@9..144,300..900,0..100,0..1&family=Geist:wght@300..700&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Fragment+Mono:ital@0;1&family=Noto+Sans+SC:wght@300;400;500;600&family=Schibsted+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
   :root {
-    --paper:     #f3eee2;
-    --paper-2:   #ebe5d6;
-    --rule:      #d6cdb7;
-    --ink:       #1c1814;
-    --ink-mute:  #5a514a;
-    --ink-fade:  #8a807a;
-    --rust:      #b8431a;
-    --rust-deep: #8a3214;
-    --moss:      #344a36;
-    --gold:      #b89020;
-    --serif: "Fraunces", "Iowan Old Style", Georgia, serif;
-    --sans:  "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --mono:  "IBM Plex Mono", "Cascadia Code", Consolas, monospace;
+    --bg:           oklch(97.2% 0.004 85);
+    --surface:      oklch(94.4% 0.005 85);
+    --surface-2:    oklch(91.5% 0.006 85);
+    --ink:          oklch(16.5% 0.007 255);
+    --ink-2:        oklch(38% 0.008 255);
+    --muted:        oklch(52% 0.007 255);
+    --rule:         oklch(86% 0.006 85);
+    --dark-bg:      oklch(12.8% 0.006 255);
+    --dark-surface: oklch(16.8% 0.007 255);
+    --dark-rule:    oklch(25% 0.008 255);
+    --dark-ink:     oklch(95.2% 0.004 85);
+    --dark-muted:   oklch(66% 0.007 255);
+    --accent:       oklch(67% 0.155 62);
+    --accent-dim:   oklch(67% 0.155 62 / 0.14);
+    --ok:           oklch(68% 0.13 155);
+    --sans:         "Schibsted Grotesk", "Noto Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    --mono:         "Fragment Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --ease:         cubic-bezier(0.22, 1, 0.36, 1);
+    --maxw:         1360px;
+    --pad:          clamp(20px, 4vw, 64px);
   }
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html { scroll-behavior: smooth; }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  html { scroll-behavior: smooth; background: var(--bg); color: var(--ink); }
   body {
-    background: var(--paper);
-    color: var(--ink);
     font-family: var(--sans);
-    font-size: clamp(15px, 1vw + 0.5rem, 17px);
-    line-height: 1.55;
+    font-size: 16px;
+    line-height: 1.6;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     overflow-x: hidden;
   }
-  body::before {
-    content: ""; position: fixed; inset: 0;
-    background:
-      radial-gradient(ellipse 80% 50% at 50% 0%, rgba(184,67,26,0.04), transparent 60%),
-      radial-gradient(ellipse 60% 40% at 100% 100%, rgba(52,74,54,0.04), transparent 60%);
-    pointer-events: none; z-index: -1;
-  }
-  .container { max-width: 1180px; margin: 0 auto; padding: 0 clamp(24px, 5vw, 80px); }
+  a { color: inherit; text-decoration: none; }
+  button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+  code, pre, .mono { font-family: var(--mono); font-feature-settings: "tnum" 1; }
+  .tnum { font-variant-numeric: tabular-nums; }
 
-  /* ── nav ── */
-  nav {
-    padding: clamp(20px, 3vh, 32px) 0;
-    display: flex; justify-content: space-between; align-items: center;
-    font-family: var(--mono); font-size: 0.78rem;
-    letter-spacing: 0.04em;
+  /* ── Top bar ──────────────────────────────────────────────────────── */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    background: oklch(97.2% 0.004 85 / 0.92);
+    backdrop-filter: blur(10px);
     border-bottom: 1px solid var(--rule);
   }
-  nav .brand {
-    display: flex; align-items: center; gap: 14px;
-    color: var(--ink); font-weight: 600; text-transform: lowercase;
-    font-size: 0.92rem; letter-spacing: 0;
+  .topbar-inner {
+    max-width: var(--maxw); margin: 0 auto; padding: 0 var(--pad);
+    height: 58px;
+    display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 24px;
   }
-  nav .brand img { width: 28px; height: 28px; }
-  nav .links { display: flex; gap: 28px; }
-  nav .links a {
-    color: var(--ink-mute); text-decoration: none;
-    text-transform: uppercase; letter-spacing: 0.08em;
+  .brand {
+    display: inline-flex; align-items: center; gap: 11px;
+    font-size: 0.94rem; font-weight: 600; letter-spacing: -0.02em;
   }
-  nav .links a:hover { color: var(--rust); }
+  .brand-mark {
+    width: 18px; height: 18px; display: inline-block; flex-shrink: 0;
+  }
+  .family-nav {
+    display: flex; justify-content: center; align-items: center; gap: 28px;
+    font-size: 0.8rem; color: var(--muted);
+  }
+  .family-nav a {
+    position: relative; padding: 19px 0; transition: color 0.2s var(--ease);
+    white-space: nowrap;
+  }
+  .family-nav a:hover { color: var(--ink); }
+  .family-nav a.is-current { color: var(--ink); font-weight: 500; }
+  .family-nav a.is-current::after {
+    content: ""; position: absolute; left: 0; right: 0; bottom: -1px;
+    height: 2px; background: var(--ink);
+  }
+  .family-nav .idx {
+    font-family: var(--mono); font-size: 0.7rem; color: var(--muted); margin-right: 6px;
+  }
+  .topbar-right {
+    display: flex; align-items: center; gap: 20px; font-size: 0.82rem;
+  }
+  .topbar-right a.nav-link { color: var(--ink-2); transition: color 0.2s var(--ease); }
+  .topbar-right a.nav-link:hover { color: var(--ink); }
+  .lang-switch {
+    display: inline-flex; align-items: center; gap: 2px;
+    border: 1px solid var(--rule); padding: 2px;
+    font-family: var(--mono); font-size: 0.72rem;
+  }
+  .lang-switch button {
+    padding: 4px 8px; color: var(--muted); transition: background 0.2s var(--ease), color 0.2s var(--ease);
+  }
+  .lang-switch button.is-active {
+    background: var(--ink); color: var(--bg);
+  }
 
-  /* ── hero ── */
-  .hero { padding: clamp(60px, 12vh, 140px) 0 clamp(48px, 8vh, 96px); }
-  .hero-grid {
-    display: grid;
-    grid-template-columns: 1.4fr 1fr;
-    gap: clamp(40px, 6vw, 80px);
-    align-items: center;
+  /* ── Shared primitives ────────────────────────────────────────────── */
+  .wrap { max-width: var(--maxw); margin: 0 auto; padding: 0 var(--pad); }
+  .eyebrow {
+    font-family: var(--mono); font-size: 0.72rem; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--muted);
+    display: inline-flex; align-items: center; gap: 10px;
   }
-  @media (max-width: 800px) {
-    .hero-grid { grid-template-columns: 1fr; }
-  }
-  .hero h1 {
-    font-family: var(--serif);
-    font-weight: 350;
-    font-size: clamp(2.6rem, 7vw, 5.6rem);
-    letter-spacing: -0.04em;
-    line-height: 0.96;
-    font-variation-settings: "opsz" 144, "SOFT" 50;
-  }
-  .hero h1 .accent {
-    color: var(--rust); font-style: italic;
-    font-variation-settings: "opsz" 144, "SOFT" 80, "WONK" 1;
-  }
-  .hero .lede {
-    margin-top: clamp(28px, 4vh, 42px);
-    font-family: var(--serif);
-    font-size: clamp(1.1rem, 1.4vw + 0.4rem, 1.5rem);
-    line-height: 1.45; font-weight: 300;
-    color: var(--ink); max-width: 38ch;
-    font-variation-settings: "opsz" 24;
-  }
-  .hero .cta {
-    margin-top: clamp(32px, 5vh, 48px);
-    display: flex; flex-wrap: wrap; gap: 14px;
-  }
-  .btn {
-    font-family: var(--mono); font-size: 0.82rem;
-    letter-spacing: 0.06em; text-transform: uppercase;
-    padding: 14px 24px; border-radius: 2px;
-    text-decoration: none; transition: all 0.15s;
-    display: inline-block;
+  .eyebrow .dot {
+    width: 6px; height: 6px; background: var(--accent); display: inline-block;
   }
   .btn-primary {
-    background: var(--ink); color: var(--paper);
-    border: 1px solid var(--ink);
+    display: inline-flex; align-items: center; gap: 12px;
+    background: var(--ink); color: var(--bg);
+    padding: 13px 22px; font-size: 0.88rem; font-weight: 500;
+    transition: background 0.25s var(--ease);
   }
-  .btn-primary:hover { background: var(--rust); border-color: var(--rust); }
-  .btn-ghost {
-    background: transparent; color: var(--ink);
-    border: 1px solid var(--ink);
+  .btn-primary:hover { background: oklch(26% 0.008 255); }
+  .btn-primary .arrow, .link-arrow .arrow {
+    display: inline-block; transition: transform 0.25s var(--ease);
   }
-  .btn-ghost:hover { background: var(--ink); color: var(--paper); }
+  .btn-primary:hover .arrow, .link-arrow:hover .arrow { transform: translateX(4px); }
+  .link-arrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    font-size: 0.88rem; font-weight: 500; padding: 12px 0;
+    border-bottom: 1px solid currentColor;
+    transition: opacity 0.2s var(--ease);
+  }
+  .link-arrow:hover { opacity: 0.72; }
 
-  .hero-mark { display: flex; justify-content: center; align-items: center; }
-  .hero-mark img { max-width: min(360px, 80%); height: auto; }
-
-  /* ── 30-second pitch (terminal block) ── */
-  .pitch {
-    padding: clamp(48px, 8vh, 96px) 0;
-    border-top: 1px solid var(--rule);
+  /* ── Hero ─────────────────────────────────────────────────────────── */
+  .hero {
     border-bottom: 1px solid var(--rule);
-    background:
-      linear-gradient(to right, transparent, var(--paper-2), transparent);
   }
-  .pitch-grid {
-    display: grid; grid-template-columns: 1fr 1fr;
-    gap: clamp(40px, 5vw, 64px); align-items: center;
+  .hero-grid {
+    max-width: var(--maxw); width: 100%; margin: 0 auto; padding: clamp(44px, 6vw, 84px) var(--pad) clamp(56px, 7vw, 96px);
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(32px, 5vw, 72px); align-items: stretch;
   }
-  @media (max-width: 800px) { .pitch-grid { grid-template-columns: 1fr; } }
-  .pitch h2 {
-    font-family: var(--serif); font-weight: 400;
-    font-size: clamp(1.8rem, 3.5vw, 2.8rem);
-    letter-spacing: -0.02em; line-height: 1.1;
-    font-variation-settings: "opsz" 56;
+  .hero-copy {
+    display: flex; flex-direction: column; justify-content: space-between; gap: 36px; min-width: 0;
   }
-  .pitch h2 em { color: var(--rust); font-variation-settings: "opsz" 56, "SOFT" 80; }
-  .pitch .quote {
-    margin-top: 24px;
-    font-family: var(--serif); font-style: italic;
-    color: var(--ink-mute); font-size: 1.05rem;
-    line-height: 1.6; max-width: 42ch;
+  .hero-top { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+  .hero h1 {
+    font-size: clamp(2.4rem, 4.3vw, 4.15rem);
+    font-weight: 500; line-height: 1.04; letter-spacing: -0.035em;
+    max-width: 14ch;
   }
-  .terminal {
-    background: var(--ink); color: var(--paper);
-    border-radius: 6px; overflow: hidden;
-    font-family: var(--mono); font-size: 0.86rem;
-    line-height: 1.6;
-    box-shadow: 0 30px 60px -20px rgba(28,24,20,0.25),
-                0 8px 16px -8px rgba(28,24,20,0.2);
+  html[lang="zh-CN"] .hero h1 {
+    font-size: clamp(2rem, 3.15vw, 3.2rem);
+    line-height: 1.2; letter-spacing: -0.015em; max-width: none;
   }
-  .terminal-bar {
-    background: #2a2520; padding: 10px 14px;
-    display: flex; gap: 6px; align-items: center;
+  .hero-lead {
+    font-size: clamp(1rem, 1.1vw, 1.12rem);
+    color: var(--ink-2); max-width: 44ch; line-height: 1.65;
   }
-  .terminal-bar span {
-    display: block; width: 10px; height: 10px; border-radius: 50%;
-    background: rgba(243,238,226,0.25);
+  .hero-actions {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 24px;
+    padding-top: 6px;
   }
-  .terminal-bar .title {
-    width: auto; height: auto; border-radius: 0;
-    margin-left: auto;
+  .hero-facts {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--rule); padding-top: 20px; gap: 16px 24px;
+  }
+  .fact-k {
+    font-family: var(--mono); font-size: 0.7rem; text-transform: uppercase;
+    letter-spacing: 0.06em; color: var(--muted); display: block; margin-bottom: 4px;
+  }
+  .fact-v { font-size: 0.92rem; font-weight: 500; color: var(--ink); }
+
+  /* ── Interactive Workbench Stage (Dark Inset Frame) ───────────────── */
+  .bench-stage {
+    background: var(--dark-bg); color: var(--dark-ink);
+    display: flex; flex-direction: column; justify-content: space-between;
+    border: 1px solid var(--dark-rule);
+    min-height: 468px; min-width: 0; max-width: 100%; overflow: hidden;
+  }
+  .bench-terminal { min-width: 0; overflow-x: auto; }
+  .hero-copy, .dep-controls, .dep-result, .quick-code, .cmake-box { min-width: 0; max-width: 100%; }
+  .bench-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;
+    padding: 16px 22px; border-bottom: 1px solid var(--dark-rule);
+  }
+  .bench-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+  .bench-tab {
+    font-family: var(--mono); font-size: 0.74rem; color: var(--dark-muted);
+    padding: 7px 12px; border: 1px solid transparent;
+    transition: color 0.2s var(--ease), border-color 0.2s var(--ease), background 0.2s var(--ease);
+  }
+  .bench-tab:hover { color: var(--dark-ink); border-color: var(--dark-rule); }
+  .bench-tab.is-active {
+    color: var(--dark-bg); background: var(--dark-ink); border-color: var(--dark-ink);
+  }
+  .bench-status {
+    font-family: var(--mono); font-size: 0.72rem; color: var(--dark-muted);
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  .bench-status .led {
+    width: 6px; height: 6px; background: var(--ok); display: inline-block;
+  }
+  .bench-terminal {
+    padding: 24px 26px; flex: 1; display: flex; flex-direction: column; gap: 14px;
+  }
+  .bench-cmd {
+    font-family: var(--mono); font-size: 0.84rem; color: var(--dark-ink);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .bench-cmd .prompt { color: var(--accent); }
+  .bench-out {
+    font-family: var(--mono); font-size: 0.78rem; line-height: 1.72;
+    color: oklch(84% 0.006 85); white-space: pre-wrap; word-break: break-word;
+    min-height: 220px;
+  }
+  .bench-out .k { color: oklch(68% 0.01 255); }
+  .bench-out .ok { color: var(--ok); }
+  .bench-out .hi { color: var(--accent); }
+  .bench-pipeline {
+    border-top: 1px solid var(--dark-rule);
+    display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .pipe-node {
+    padding: 16px 18px; border-right: 1px solid var(--dark-rule);
+    transition: background 0.25s var(--ease);
+  }
+  .pipe-node:last-child { border-right: 0; }
+  .pipe-node.is-hot { background: var(--dark-surface); }
+  .pipe-step {
+    font-family: var(--mono); font-size: 0.68rem; color: var(--dark-muted);
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+  }
+  .pipe-node.is-hot .pipe-step .pip { background: var(--accent); }
+  .pip { width: 6px; height: 6px; background: var(--dark-rule); display: inline-block; }
+  .pipe-name { font-size: 0.82rem; font-weight: 500; color: var(--dark-ink); }
+  .pipe-detail { font-family: var(--mono); font-size: 0.7rem; color: var(--dark-muted); margin-top: 3px; }
+
+  /* ── Section rhythm ───────────────────────────────────────────────── */
+  section.band { padding: clamp(72px, 9vw, 132px) 0; border-bottom: 1px solid var(--rule); }
+  section.band-dark {
+    background: var(--dark-bg); color: var(--dark-ink);
+    padding: clamp(72px, 9vw, 132px) 0;
+  }
+  .sec-head {
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(24px, 4vw, 64px); align-items: end;
+    margin-bottom: clamp(40px, 5vw, 68px);
+  }
+  .sec-title {
+    font-size: clamp(1.85rem, 3.1vw, 2.95rem);
+    font-weight: 500; line-height: 1.08; letter-spacing: -0.03em; margin-top: 14px;
+  }
+  html[lang="zh-CN"] .sec-title { line-height: 1.18; letter-spacing: -0.015em; }
+  .sec-desc {
+    color: var(--ink-2); max-width: 56ch; font-size: 1rem; line-height: 1.7;
+  }
+  .band-dark .sec-desc { color: var(--dark-muted); }
+  .band-dark .eyebrow { color: var(--dark-muted); }
+
+  /* ── Interactive Dependency Profile Explorer ──────────────────────── */
+  .dep-explorer {
+    border-top: 1px solid var(--rule);
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  }
+  .dep-controls {
+    border-right: 1px solid var(--rule);
+    padding: 32px 32px 32px 0;
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .profile-btn {
+    text-align: left; padding: 18px 20px; border: 1px solid var(--rule);
     background: transparent;
-    font-size: 0.7rem; color: var(--ink-fade);
-    letter-spacing: 0.08em; text-transform: uppercase;
+    transition: background 0.2s var(--ease), border-color 0.2s var(--ease);
+    display: flex; flex-direction: column; gap: 6px;
   }
-  .terminal-body { padding: 22px 26px; }
-  .terminal-body .prompt { color: #e89066; }
-  .terminal-body .cmd    { color: var(--paper); }
-  .terminal-body .out    { color: #c7e0a4; opacity: 0.85; }
-  .terminal-body .dim    { color: rgba(243,238,226,0.45); }
+  .profile-btn:hover { background: var(--surface); }
+  .profile-btn.is-active {
+    background: var(--ink); color: var(--bg); border-color: var(--ink);
+  }
+  .profile-btn .p-top {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 0.96rem; font-weight: 500;
+  }
+  .profile-btn .p-tag {
+    font-family: var(--mono); font-size: 0.7rem; opacity: 0.72;
+  }
+  .profile-btn .p-sub { font-size: 0.84rem; opacity: 0.78; line-height: 1.5; }
 
-  /* ── three paths ── */
-  section { padding: clamp(64px, 10vh, 120px) 0; }
-  .section-h {
-    font-family: var(--mono); font-size: 0.78rem;
-    letter-spacing: 0.15em; text-transform: uppercase;
-    color: var(--rust); margin-bottom: 12px;
+  .dep-result {
+    padding: 32px 0 32px 40px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 28px;
   }
-  section h2 {
-    font-family: var(--serif); font-weight: 400;
-    font-size: clamp(1.8rem, 3.5vw, 3rem);
-    letter-spacing: -0.02em; line-height: 1.05;
-    font-variation-settings: "opsz" 72; max-width: 24ch;
-    margin-bottom: clamp(40px, 6vh, 60px);
+  .module-matrix {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+    border-top: 1px solid var(--rule); border-left: 1px solid var(--rule);
   }
-  section h2 em { color: var(--rust); font-variation-settings: "opsz" 72, "SOFT" 80; }
+  .mod-cell {
+    padding: 16px; border-right: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+    transition: background 0.25s var(--ease), opacity 0.25s var(--ease);
+  }
+  .mod-cell.is-off { opacity: 0.34; }
+  .mod-cell.is-on { background: var(--surface); }
+  .mod-head {
+    display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;
+  }
+  .mod-name { font-family: var(--mono); font-size: 0.76rem; font-weight: 500; }
+  .mod-state {
+    width: 7px; height: 7px; background: var(--rule); display: inline-block;
+  }
+  .mod-cell.is-on .mod-state { background: var(--accent); }
+  .mod-role { font-size: 0.8rem; color: var(--ink-2); }
+  .dep-meta {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px;
+    padding: 18px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule);
+  }
+  .cmake-box {
+    background: var(--dark-bg); color: var(--dark-ink);
+    padding: 20px 22px; font-family: var(--mono); font-size: 0.76rem; line-height: 1.7;
+    overflow-x: auto;
+  }
 
-  .paths {
+  /* ── Specification Ledger (6 C Components) ────────────────────────── */
+  .ledger { border-top: 1px solid var(--ink); }
+  .ledger-row {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-    gap: clamp(20px, 3vw, 40px);
+    grid-template-columns: 72px minmax(190px, 2.4fr) minmax(0, 4.4fr) minmax(130px, 1.4fr);
+    gap: 20px; align-items: baseline;
+    padding: 24px 0; border-bottom: 1px solid var(--rule);
   }
-  .path {
-    padding: clamp(28px, 4vw, 40px);
-    border: 1px solid var(--rule);
-    background: var(--paper);
-    transition: border-color 0.15s;
+  .ledger-num { font-family: var(--mono); font-size: 0.74rem; color: var(--muted); }
+  .ledger-name { font-family: var(--mono); font-size: 0.92rem; font-weight: 500; color: var(--ink); }
+  .ledger-desc { font-size: 0.94rem; color: var(--ink-2); line-height: 1.6; max-width: 58ch; }
+  .ledger-dep {
+    font-family: var(--mono); font-size: 0.74rem; color: var(--muted); text-align: right;
   }
-  .path:hover { border-color: var(--rust); }
-  .path .label {
-    font-family: var(--mono); font-size: 0.7rem;
-    letter-spacing: 0.12em; color: var(--rust);
-    text-transform: uppercase; margin-bottom: 12px;
-  }
-  .path h3 {
-    font-family: var(--serif); font-weight: 400;
-    font-size: 1.35rem; line-height: 1.2;
-    margin-bottom: 14px;
-    font-variation-settings: "opsz" 32;
-  }
-  .path p {
-    color: var(--ink-mute); font-size: 0.92rem;
-    line-height: 1.55; margin-bottom: 18px;
-  }
-  .path pre {
-    background: var(--paper-2); padding: 10px 14px;
-    font-family: var(--mono); font-size: 0.78rem;
-    border-radius: 2px; line-height: 1.5;
-    color: var(--ink); overflow-x: auto;
-  }
-  .path .link {
-    margin-top: 18px;
-    font-family: var(--mono); font-size: 0.78rem;
-    color: var(--rust); text-decoration: none;
-    letter-spacing: 0.04em;
-  }
-  .path .link:hover { text-decoration: underline; }
+  .ledger-dep.is-zero { color: var(--ink); }
 
-  /* ── architecture ── */
-  .arch-grid {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: clamp(24px, 4vw, 56px);
-    align-items: start;
+  /* ── Dark Band: Host Guards ───────────────────────────────────────── */
+  .guards-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--dark-rule); border-left: 1px solid var(--dark-rule);
   }
-  @media (max-width: 760px) { .arch-grid { grid-template-columns: 1fr; } }
-  .arch-grid p {
-    font-size: 0.95rem; color: var(--ink-mute);
-    line-height: 1.65; margin-bottom: 18px; max-width: 50ch;
+  .guard-item {
+    padding: clamp(24px, 3vw, 40px);
+    border-right: 1px solid var(--dark-rule); border-bottom: 1px solid var(--dark-rule);
+    display: flex; flex-direction: column; gap: 12px;
   }
-  .arch-grid p strong { color: var(--ink); font-weight: 500; }
-  .arch-svg {
-    background: var(--paper-2); padding: 32px; border-radius: 4px;
-    border: 1px solid var(--rule);
-  }
-  .arch-svg svg { width: 100%; height: auto; display: block; }
+  .guard-code { font-family: var(--mono); font-size: 0.78rem; color: var(--accent); }
+  .guard-title { font-size: 1.18rem; font-weight: 500; letter-spacing: -0.02em; }
+  .guard-body { font-size: 0.92rem; color: var(--dark-muted); line-height: 1.7; max-width: 48ch; }
 
-  /* ── compare ── */
-  .compare {
-    width: 100%; border-collapse: collapse;
-    margin-top: 32px;
+  /* ── Upper-Layer Ecosystem Panes ──────────────────────────────────── */
+  .family-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: clamp(20px, 3vw, 36px);
   }
-  .compare th, .compare td {
-    padding: 18px 12px;
-    text-align: left;
-    border-bottom: 1px solid var(--rule);
-    font-size: 0.92rem; line-height: 1.5;
-    vertical-align: top;
+  .family-pane {
+    background: var(--surface); border: 1px solid var(--rule);
+    padding: clamp(28px, 3.6vw, 48px);
+    display: flex; flex-direction: column; justify-content: space-between; gap: 36px;
+    transition: border-color 0.25s var(--ease);
   }
-  .compare th {
-    font-family: var(--mono); font-size: 0.7rem;
-    text-transform: uppercase; letter-spacing: 0.1em;
-    color: var(--ink-fade); font-weight: 500;
+  .family-pane:hover { border-color: var(--ink); }
+  .pane-top { display: flex; flex-direction: column; gap: 16px; }
+  .pane-title {
+    font-size: clamp(1.5rem, 2.2vw, 2.1rem); font-weight: 500; letter-spacing: -0.025em; line-height: 1.12;
   }
-  .compare tr:last-child td { border-bottom: none; }
-  .compare .tool {
-    font-family: var(--serif); font-style: italic;
-    color: var(--ink); white-space: nowrap;
-    font-variation-settings: "opsz" 18;
+  .pane-desc { color: var(--ink-2); font-size: 0.95rem; line-height: 1.65; max-width: 46ch; }
+  .pane-specs {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 20px;
+    border-top: 1px solid var(--rule); padding-top: 20px;
   }
-  .compare .tool.us {
-    font-weight: 500; color: var(--rust); font-style: normal;
-  }
+  .pane-links { display: flex; flex-wrap: wrap; gap: 24px; align-items: center; }
 
-  /* ── footer ── */
+  /* ── Quickstart Strip ─────────────────────────────────────────────── */
+  .quick-grid {
+    display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    gap: clamp(24px, 4vw, 64px); align-items: start;
+  }
+  .quick-code {
+    background: var(--dark-bg); color: var(--dark-ink);
+    border: 1px solid var(--dark-rule);
+  }
+  .quick-bar {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 12px 20px; border-bottom: 1px solid var(--dark-rule);
+    font-family: var(--mono); font-size: 0.72rem; color: var(--dark-muted);
+  }
+  .copy-btn {
+    font-family: var(--mono); font-size: 0.72rem; color: var(--dark-ink);
+    border: 1px solid var(--dark-rule); padding: 4px 10px;
+    transition: background 0.2s var(--ease), color 0.2s var(--ease);
+  }
+  .copy-btn:hover { background: var(--dark-ink); color: var(--dark-bg); }
+  .quick-pre {
+    padding: 22px 24px; font-family: var(--mono); font-size: 0.82rem; line-height: 1.85;
+    overflow-x: auto;
+  }
+  .quick-pre .c { color: var(--dark-muted); }
+
+  /* ── Footer ───────────────────────────────────────────────────────── */
   footer {
-    padding: clamp(60px, 8vh, 100px) 0 32px;
-    border-top: 1px solid var(--rule);
-    margin-top: clamp(40px, 6vh, 80px);
+    padding: 40px 0 56px;
+    font-size: 0.82rem; color: var(--muted);
   }
-  .footer-grid {
-    display: grid;
-    grid-template-columns: 2fr 1fr 1fr 1fr;
-    gap: 40px; margin-bottom: 56px;
+  .foot-inner {
+    max-width: var(--maxw); margin: 0 auto; padding: 0 var(--pad);
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 20px;
   }
-  @media (max-width: 700px) {
-    .footer-grid { grid-template-columns: 1fr 1fr; }
-  }
-  .footer-grid h4 {
-    font-family: var(--mono); font-size: 0.7rem;
-    letter-spacing: 0.12em; text-transform: uppercase;
-    color: var(--rust); margin-bottom: 14px;
-  }
-  .footer-grid ul { list-style: none; }
-  .footer-grid li { margin-bottom: 8px; font-size: 0.88rem; }
-  .footer-grid a { color: var(--ink-mute); text-decoration: none; }
-  .footer-grid a:hover { color: var(--rust); }
-  .footer-tagline {
-    font-family: var(--serif); font-size: 0.95rem;
-    color: var(--ink-mute); line-height: 1.5;
-    max-width: 36ch;
-  }
-  .footer-bar {
-    padding-top: 24px; border-top: 1px solid var(--rule);
-    display: flex; justify-content: space-between;
-    font-family: var(--mono); font-size: 0.72rem;
-    color: var(--ink-fade); letter-spacing: 0.06em;
-    text-transform: uppercase;
-    flex-wrap: wrap; gap: 16px;
-  }
+  .foot-links { display: flex; flex-wrap: wrap; gap: 24px; }
+  .foot-links a:hover { color: var(--ink); }
 
-  @keyframes rise {
-    from { opacity: 0; transform: translateY(12px); }
-    to   { opacity: 1; transform: translateY(0); }
+  /* ── Responsive ───────────────────────────────────────────────────── */
+  @media (max-width: 1024px) {
+    .topbar-inner { grid-template-columns: minmax(0, 1fr) auto; }
+    .family-nav { display: none; }
+    .hero-grid, .sec-head, .dep-explorer, .quick-grid, .family-grid {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .dep-controls { border-right: 0; border-bottom: 1px solid var(--rule); padding: 24px 0; }
+    .dep-result { padding: 28px 0 0; }
+    .ledger-row { grid-template-columns: 52px minmax(0, 1fr); gap: 8px 16px; }
+    .ledger-desc { grid-column: 2; }
+    .ledger-dep { grid-column: 2; text-align: left; }
   }
-  .hero h1, .hero .lede, .hero .cta {
-    animation: rise 0.9s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  @media (max-width: 680px) {
+    .topbar-right a.nav-link { display: none; }
+    .hero-facts { grid-template-columns: minmax(0, 1fr); }
+    .bench-pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .pipe-node:nth-child(2) { border-right: 0; }
+    .pipe-node:nth-child(1), .pipe-node:nth-child(2) { border-bottom: 1px solid var(--dark-rule); }
+    .module-matrix, .guards-grid, .dep-meta { grid-template-columns: minmax(0, 1fr); }
   }
-  .hero h1 { animation-delay: 0.1s; }
-  .hero .lede { animation-delay: 0.25s; }
-  .hero .cta { animation-delay: 0.4s; }
-
   @media (prefers-reduced-motion: reduce) {
-    *, *::before, *::after { animation: none !important; transition: none !important; }
+    * { transition: none !important; scroll-behavior: auto !important; }
   }
 </style>
 </head>
 <body>
 
-<div class="container">
-
-<!-- ── NAV ── -->
-<nav>
-  <a href="#" class="brand">
-    <img src="brand/favicon.svg" alt="">
-    esp-harness
-  </a>
-  <div class="links">
-    <a href="#start">Quickstart</a>
-    <a href="#arch">Architecture</a>
-    <a href="#compare">Vs others</a>
-    <a href="https://github.com/Caldis/esp-harness">GitHub</a>
-  </div>
-</nav>
-
-<!-- ── HERO ── -->
-<section class="hero">
-  <div class="hero-grid">
-    <div>
-      <h1>The dev loop<br>your ESP32<br>has been<br><span class="accent">missing</span></h1>
-      <p class="lede">
-        A reusable C component, a Python CLI, a reference firmware, and a
-        host simulator — all in one repo. Drop into any ESP-IDF + LVGL
-        project and turn `idf.py monitor` into a structured, AI-driveable
-        loop.
-      </p>
-      <div class="cta">
-        <a href="#start" class="btn btn-primary">Quickstart →</a>
-        <a href="https://github.com/Caldis/esp-harness" class="btn btn-ghost">View on GitHub</a>
-      </div>
-    </div>
-    <div class="hero-mark">
-      <img src="brand/logo.svg" alt="esp-harness logo">
-    </div>
-  </div>
-</section>
-
-<!-- ── 30-SECOND PITCH ── -->
-<section class="pitch" id="start">
-  <div class="pitch-grid">
-    <div>
-      <div class="section-h">§ Pitch — 30 seconds</div>
-      <h2>From clone to<br>your first scene<br><em>in three commands</em>.</h2>
-      <p class="quote">
-        No board needed for the simulator. No PlatformIO. No Arduino IDE.
-        Just ESP-IDF and a laptop. The scaffolding is opinionated; the
-        outputs are structured; the AI loop is the default, not an
-        afterthought.
-      </p>
-    </div>
-    <div class="terminal">
-      <div class="terminal-bar">
-        <span></span><span></span><span></span>
-        <div class="title">~/code</div>
-      </div>
-      <div class="terminal-body">
-<span class="dim"># 1. install</span>
-<span class="prompt">$</span> <span class="cmd">git clone github.com/Caldis/esp-harness</span>
-<span class="prompt">$</span> <span class="cmd">pip install -e esp-harness/tools/esp-harness/</span>
-
-<span class="dim"># 2. scaffold a project</span>
-<span class="prompt">$</span> <span class="cmd">esp-harness new my-thing</span>
-<span class="out">scaffolded my_thing at ./my-thing (source: vendor)</span>
-
-<span class="dim"># 3. build + flash + iterate</span>
-<span class="prompt">$</span> <span class="cmd">cd my-thing && esp-harness build && esp-harness flash</span>
-<span class="out">build OK in 13.8s · flashed 1.6 MB</span>
-
-<span class="prompt">$</span> <span class="cmd">esp-harness manifest --json</span>
-<span class="out">{ toolkit_commands: [...17 cmds...], device: {...} }</span>
-      </div>
-    </div>
-  </div>
-</section>
-
-<!-- ── THREE PATHS ── -->
-<section>
-  <div class="section-h">§ Three onboarding paths</div>
-  <h2>Pick the path<br>that matches<br>your <em>goal</em>.</h2>
-
-  <div class="paths">
-    <div class="path">
-      <div class="label">▸ Use the library</div>
-      <h3>For your own ESP-IDF + LVGL project</h3>
-      <p>Scaffold a self-contained project with aurora-harness vendored in. Your code, your peripherals, our scaffolding.</p>
-      <pre>esp-harness new my-thing
-cd my-thing
-esp-harness build
-esp-harness flash</pre>
-      <a href="https://github.com/Caldis/esp-harness/tree/master/components/aurora-harness#readme" class="link">Read the component README →</a>
-    </div>
-
-    <div class="path">
-      <div class="label">▸ Run the demo</div>
-      <h3>The Aurora reference firmware</h3>
-      <p>20 scenes exercising every peripheral of the Waveshare ESP32-S3-Touch-AMOLED-2.16. The worked example.</p>
-      <pre>cd examples/aurora/
-esp-harness build && flash
-esp-harness monitor --seconds 8</pre>
-      <a href="https://github.com/Caldis/esp-harness/tree/master/examples/aurora#readme" class="link">See the demo →</a>
-    </div>
-
-    <div class="path">
-      <div class="label">▸ Run the simulator</div>
-      <h3>No hardware? Use the host build</h3>
-      <p>5-second UI iterations on your laptop via SDL2 + LVGL. Visual regression on every PR.</p>
-      <pre>cd examples/aurora/sim/
-cmake -B build
-cmake --build build
-esp-harness sim diff</pre>
-      <a href="https://github.com/Caldis/esp-harness/tree/master/examples/aurora/sim#readme" class="link">Try the sim →</a>
-    </div>
-  </div>
-</section>
-
-<!-- ── ARCHITECTURE ── -->
-<section id="arch">
-  <div class="section-h">§ Architecture</div>
-  <h2>Three layers,<br>one discovery<br><em>surface</em>.</h2>
-
-  <div class="arch-grid">
-    <div>
-      <p><strong>Layer 1 — Toolkit (host Python CLI).</strong> Drives the device. Knows nothing firmware-specific; learns everything via the manifest at runtime.</p>
-      <p><strong>Layer 2 — aurora-harness component (device C library).</strong> Console protocol + scene framework + UI overlays. Reusable, board-agnostic.</p>
-      <p><strong>Layer 3 — Application (your firmware).</strong> Owns app_main, scenes, peripherals, business logic. Uses Layer 2 as scaffolding.</p>
-      <p>A single command — <code style="font-family:var(--mono);background:var(--paper-2);padding:2px 6px;font-size:0.85em">esp-harness manifest --json</code> — flattens what every layer offers. If it's not in the manifest, it doesn't exist for the AI.</p>
-      <p><a href="https://github.com/Caldis/esp-harness/blob/master/docs/architecture.md" class="link" style="margin-top:8px;display:inline-block">Full architecture doc →</a></p>
-    </div>
-    <div class="arch-svg">
-      <!-- Inline architecture diagram -->
-      <svg viewBox="0 0 360 460" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="esp-harness three-layer architecture diagram">
-        <defs>
-          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-            <path d="M 0 0 L 10 5 L 0 10 z" fill="#1c1814"/>
-          </marker>
-        </defs>
-
-        <!-- Layer 1 -->
-        <rect x="20" y="20" width="320" height="100" rx="6" fill="#fdf9ee" stroke="#1c1814" stroke-width="1.5"/>
-        <text x="180" y="48" text-anchor="middle" font-family="Fraunces,serif" font-size="20" font-style="italic" fill="#b8431a">Layer 1 · Toolkit</text>
-        <text x="180" y="72" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="11" fill="#5a514a">tools/esp-harness/  (Python CLI)</text>
-        <text x="180" y="96" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1c1814">build · flash · monitor · sim · bench · doctor</text>
-
-        <!-- arrow down -->
-        <line x1="180" y1="125" x2="180" y2="160" stroke="#1c1814" stroke-width="1.5" marker-end="url(#arr)"/>
-        <text x="190" y="146" font-family="IBM Plex Mono,monospace" font-size="9" fill="#8a807a">subprocess + JSON + serial</text>
-
-        <!-- Layer 2 -->
-        <rect x="20" y="170" width="320" height="120" rx="6" fill="#fdf9ee" stroke="#1c1814" stroke-width="1.5"/>
-        <text x="180" y="198" text-anchor="middle" font-family="Fraunces,serif" font-size="20" font-style="italic" fill="#b8431a">Layer 2 · aurora-harness</text>
-        <text x="180" y="222" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="11" fill="#5a514a">components/aurora-harness/  (reusable C component)</text>
-        <text x="180" y="246" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1c1814">console protocol · scene framework · toast / progress</text>
-        <text x="180" y="262" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1c1814">default ?stat / scene / tap / swipe / ?dump</text>
-        <text x="180" y="278" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1c1814">bsp_iface (lock/unlock only)</text>
-
-        <!-- arrow down -->
-        <line x1="180" y1="295" x2="180" y2="330" stroke="#1c1814" stroke-width="1.5" marker-end="url(#arr)"/>
-        <text x="190" y="316" font-family="IBM Plex Mono,monospace" font-size="9" fill="#8a807a">consumer = your app</text>
-
-        <!-- Layer 3 -->
-        <rect x="20" y="340" width="320" height="100" rx="6" fill="#fdf9ee" stroke="#1c1814" stroke-width="1.5"/>
-        <text x="180" y="368" text-anchor="middle" font-family="Fraunces,serif" font-size="20" font-style="italic" fill="#b8431a">Layer 3 · Application</text>
-        <text x="180" y="392" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="11" fill="#5a514a">examples/&lt;your-thing&gt;/  (your firmware)</text>
-        <text x="180" y="416" text-anchor="middle" font-family="IBM Plex Mono,monospace" font-size="10" fill="#1c1814">app_main · scenes · peripherals · console cmds</text>
-
-        <!-- side label for manifest -->
-        <text x="350" y="100" text-anchor="end" font-family="Fraunces,serif" font-size="11" font-style="italic" fill="#b8431a" transform="rotate(-90, 350, 100)">
-          ← esp-harness manifest --json
-        </text>
+<header class="topbar">
+  <div class="topbar-inner">
+    <a class="brand" href="#top">
+      <svg class="brand-mark" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M12 2L14.2 9.8L22 12L14.2 14.2L12 22L9.8 14.2L2 12L9.8 9.8L12 2Z" stroke="currentColor" stroke-width="1.5"/>
       </svg>
+      <span>esp-harness</span>
+    </a>
+
+    <nav class="family-nav" aria-label="ESP32 Family">
+      <a class="is-current" href="https://caldis.github.io/esp-harness/"><span class="idx">00</span><span>esp-harness</span></a>
+      <a href="https://caldis.github.io/esp32-agent-dashboard/"><span class="idx">01</span><span data-i18n="nav_agent">Agent Dashboard</span></a>
+    </nav>
+
+    <div class="topbar-right">
+      <a class="nav-link" href="#architecture" data-i18n="nav_arch">Architecture</a>
+      <a class="nav-link" href="#components" data-i18n="nav_comp">Components</a>
+      <a class="nav-link" href="#quickstart" data-i18n="nav_quick">Quickstart</a>
+      <div class="lang-switch" role="group" aria-label="Language">
+        <button type="button" data-lang="en" class="is-active">EN</button>
+        <button type="button" data-lang="zh-CN">中文</button>
+      </div>
+      <a class="nav-link" href="https://github.com/Caldis/esp-harness">GitHub →</a>
     </div>
   </div>
-</section>
+</header>
 
-<!-- ── COMPARE ── -->
-<section id="compare">
-  <div class="section-h">§ Where we sit</div>
-  <h2>What each tool<br>gives you, vs<br>what we <em>add</em>.</h2>
+<main id="top">
+  <!-- ── HERO ────────────────────────────────────────────────────────── -->
+  <section class="hero">
+    <div class="hero-grid">
+      <div class="hero-copy">
+        <div class="hero-top">
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="hero_eyebrow">00 / FOUNDATION · V2.0.0</span></span>
+          <h1 data-i18n="hero_title">Hardware engineering, without the waiting room.</h1>
+          <p class="hero-lead" data-i18n="hero_lead">
+            Modular ESP-IDF C components, a cross-platform Python CLI, and deterministic hardware verification gates shared across headless bridges and AMOLED instruments.
+          </p>
+          <div class="hero-actions">
+            <a class="btn-primary" href="#quickstart"><span data-i18n="hero_cta">Start with Quickstart</span><span class="arrow">→</span></a>
+            <a class="link-arrow" href="https://github.com/Caldis/esp-harness"><span data-i18n="hero_github">View Repository</span><span class="arrow">→</span></a>
+          </div>
+        </div>
 
-  <table class="compare">
-    <thead>
-      <tr>
-        <th>Stack</th>
-        <th>Solves</th>
-        <th>Doesn't solve</th>
-      </tr>
-    </thead>
-    <tbody>
-      <tr>
-        <td class="tool">Raw ESP-IDF</td>
-        <td>Build / flash / monitor. Mature, official, the substrate.</td>
-        <td>AI dev loop, manifest, sim, structured console, bench, scene framework.</td>
-      </tr>
-      <tr>
-        <td class="tool">PlatformIO</td>
-        <td>Build / flash / monitor with cross-platform abstraction. VS Code integration.</td>
-        <td>Same as above — PIO is a fancier build wrapper, not an AI dev loop.</td>
-      </tr>
-      <tr>
-        <td class="tool">Arduino IDE</td>
-        <td>One-button build / upload. Easy first touch.</td>
-        <td>Mostly everything — Arduino abstracts the layer below where our value lives.</td>
-      </tr>
-      <tr>
-        <td class="tool">LVGL official sim</td>
-        <td>Host LVGL build template, generic.</td>
-        <td>The bridge from your firmware code to the sim. The scene framework. The harness.</td>
-      </tr>
-      <tr>
-        <td class="tool us">esp-harness <small style="opacity:0.6">(this repo)</small></td>
-        <td>All of the above's value-add, plus the AI dev loop. Targeted at ESP-IDF + LVGL specifically.</td>
-        <td>Other build systems (PIO, Bazel, …). Non-LVGL UI frameworks. Other MCU families (yet).</td>
-      </tr>
-    </tbody>
-  </table>
-</section>
+        <div class="hero-facts tnum">
+          <div>
+            <span class="fact-k" data-i18n="fact_sdk_k">Target Runtime</span>
+            <span class="fact-v">ESP-IDF 6.0+ · ESP32-S3</span>
+          </div>
+          <div>
+            <span class="fact-k" data-i18n="fact_mod_k">Component Split</span>
+            <span class="fact-v" data-i18n="fact_mod_v">6 C Modules · LVGL Optional</span>
+          </div>
+          <div>
+            <span class="fact-k" data-i18n="fact_gate_k">Host Verification</span>
+            <span class="fact-v" data-i18n="fact_gate_v">101 Tests · ruff + mypy Clean</span>
+          </div>
+          <div>
+            <span class="fact-k" data-i18n="fact_proto_k">Wire Contract</span>
+            <span class="fact-v">OK: / ERR: / EVT: · BEGIN..END</span>
+          </div>
+        </div>
+      </div>
 
-<!-- ── FOOTER ── -->
-<footer>
-  <div class="container" style="padding: 0;">
-    <div class="footer-grid">
-      <div>
-        <a href="#" class="brand" style="display:inline-flex; align-items:center; gap:10px; text-decoration:none; margin-bottom:14px;">
-          <img src="brand/favicon.svg" alt="" style="width:24px; height:24px;">
-          <strong style="font-family:var(--mono); color:var(--ink); font-size:0.92rem;">esp-harness</strong>
-        </a>
-        <p class="footer-tagline">
-          Made with intent, in pursuit of <em>shorter loops</em>.
+      <!-- Interactive Live Workbench -->
+      <div class="bench-stage" aria-label="Interactive CLI Workbench">
+        <div class="bench-head">
+          <div class="bench-tabs" role="tablist">
+            <button type="button" class="bench-tab is-active" data-cmd="doctor">doctor</button>
+            <button type="button" class="bench-tab" data-cmd="build">build</button>
+            <button type="button" class="bench-tab" data-cmd="check">check</button>
+            <button type="button" class="bench-tab" data-cmd="cycle">cycle --json</button>
+          </div>
+          <span class="bench-status"><span class="led"></span><span id="bench-status-text">LIVE TRACE</span></span>
+        </div>
+
+        <div class="bench-terminal">
+          <div class="bench-cmd"><span class="prompt">$</span><span id="bench-cmd-line">esp-harness doctor --json</span></div>
+          <pre class="bench-out" id="bench-output"></pre>
+        </div>
+
+        <div class="bench-pipeline">
+          <div class="pipe-node is-hot" data-stage="0">
+            <div class="pipe-step"><span>01</span><span class="pip"></span></div>
+            <div class="pipe-name" data-i18n="pipe_1">Host CLI</div>
+            <div class="pipe-detail">manifest + guards</div>
+          </div>
+          <div class="pipe-node" data-stage="1">
+            <div class="pipe-step"><span>02</span><span class="pip"></span></div>
+            <div class="pipe-name" data-i18n="pipe_2">Serial Frame</div>
+            <div class="pipe-detail">OK: / tag=DUMP</div>
+          </div>
+          <div class="pipe-node" data-stage="2">
+            <div class="pipe-step"><span>03</span><span class="pip"></span></div>
+            <div class="pipe-name" data-i18n="pipe_3">ESP32-S3</div>
+            <div class="pipe-detail">console + OTA</div>
+          </div>
+          <div class="pipe-node" data-stage="3">
+            <div class="pipe-step"><span>04</span><span class="pip"></span></div>
+            <div class="pipe-name" data-i18n="pipe_4">1:1 Evidence</div>
+            <div class="pipe-detail">PNG + JSON gate</div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 01 ARCHITECTURE / INTERACTIVE DEPENDENCY MATRIX ──────────────── -->
+  <section class="band" id="architecture">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="s1_eyebrow">01 / MODULAR TOPOLOGY</span></span>
+          <h2 class="sec-title" data-i18n="s1_title">Take only the layers your hardware owns.</h2>
+        </div>
+        <p class="sec-desc" data-i18n="s1_desc">
+          Version 2 decouples serial transport, dual-slot USB OTA, and NVS storage from LVGL. A headless CAN bridge links the exact same console protocol as a 480x480 AMOLED desktop display without pulling a single pixel of graphics code.
         </p>
       </div>
-      <div>
-        <h4>Docs</h4>
-        <ul>
-          <li><a href="https://github.com/Caldis/esp-harness/blob/master/README.md">README</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/blob/master/docs/getting-started.md">Getting started</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/blob/master/docs/architecture.md">Architecture</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/blob/master/docs/manifesto.md">Manifesto</a></li>
-          <li><a href="./harness-report.html">Progress report</a></li>
-        </ul>
-      </div>
-      <div>
-        <h4>Repo</h4>
-        <ul>
-          <li><a href="https://github.com/Caldis/esp-harness">GitHub</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/releases">Releases</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/issues">Issues</a></li>
-          <li><a href="https://github.com/Caldis/esp-harness/blob/master/.github/CONTRIBUTING.md">Contributing</a></li>
-        </ul>
-      </div>
-      <div>
-        <h4>Stack</h4>
-        <ul>
-          <li><a href="https://docs.espressif.com/projects/esp-idf/">ESP-IDF</a></li>
-          <li><a href="https://lvgl.io/">LVGL</a></li>
-          <li><a href="https://components.espressif.com/">Component Registry</a></li>
-        </ul>
+
+      <div class="dep-explorer">
+        <div class="dep-controls" role="tablist" aria-label="Target Profiles">
+          <button type="button" class="profile-btn is-active" data-profile="bridge">
+            <span class="p-top"><span data-i18n="prof_bridge_t">Headless Bridge / Telemetry Node</span><span class="p-tag">0 KB LVGL</span></span>
+            <span class="p-sub" data-i18n="prof_bridge_d">OBD-II CAN bridge, sensor nodes, and radio relays needing deterministic serial control and dual-slot USB OTA.</span>
+          </button>
+          <button type="button" class="profile-btn" data-profile="panel">
+            <span class="p-top"><span data-i18n="prof_panel_t">AMOLED Interactive Display</span><span class="p-tag">LVGL 9.x</span></span>
+            <span class="p-sub" data-i18n="prof_panel_d">Desk panels and touch screens using locked framebuffer capture, motion springs, PMU/RTC BSP, and host simulation.</span>
+          </button>
+          <button type="button" class="profile-btn" data-profile="gauge">
+            <span class="p-top"><span data-i18n="prof_gauge_t">Custom Render Engine + Shared Plumbing</span><span class="p-tag">Custom UI</span></span>
+            <span class="p-sub" data-i18n="prof_gauge_d">Automotive gauges with bespoke graphics pipelines that reuse esp-harness console, OTA, and host guards directly.</span>
+          </button>
+        </div>
+
+        <div class="dep-result">
+          <div class="module-matrix" id="module-matrix">
+            <div class="mod-cell is-on" data-mod="console">
+              <div class="mod-head"><span class="mod-name">esp-harness-console</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_console">Framed serial I/O, G-7 tokenizer, async log ring</div>
+            </div>
+            <div class="mod-cell is-on" data-mod="ota">
+              <div class="mod-head"><span class="mod-name">esp-harness-ota</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_ota">Dual-slot USB serial OTA + PSA SHA-256</div>
+            </div>
+            <div class="mod-cell is-off" data-mod="nvs">
+              <div class="mod-head"><span class="mod-name">esp-harness-nvs</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_nvs">CRC32 + generation CAS blob persistence</div>
+            </div>
+            <div class="mod-cell is-off" data-mod="util">
+              <div class="mod-head"><span class="mod-name">esp-harness-util</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_util">Zero-alloc tiny_json shared with host WASM</div>
+            </div>
+            <div class="mod-cell is-off" data-mod="ui">
+              <div class="mod-head"><span class="mod-name">esp-harness-ui</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_ui">Locked ?dump, scenes, springs, ?perf</div>
+            </div>
+            <div class="mod-cell is-off" data-mod="bsp">
+              <div class="mod-head"><span class="mod-name">boards/amoled-2.16</span><span class="mod-state"></span></div>
+              <div class="mod-role" data-i18n="m_bsp">QSPI AMOLED, PCF85063A RTC, AXP2101 PMU</div>
+            </div>
+          </div>
+
+          <div class="dep-meta tnum">
+            <div>
+              <span class="fact-k" data-i18n="dm_consumer">Production Consumer</span>
+              <span class="fact-v" id="dm-consumer">esp32-vehicle-dashboard (bridge)</span>
+            </div>
+            <div>
+              <span class="fact-k" data-i18n="dm_lvgl">Graphics Overhead</span>
+              <span class="fact-v" id="dm-lvgl">None (zero LVGL)</span>
+            </div>
+            <div>
+              <span class="fact-k" data-i18n="dm_budget">Command Registry</span>
+              <span class="fact-v" id="dm-budget">160 commands (Kconfig)</span>
+            </div>
+          </div>
+
+          <pre class="cmake-box" id="cmake-snippet"></pre>
+        </div>
       </div>
     </div>
-    <div class="footer-bar">
-      <span>© 2026 Caldis · MIT</span>
-      <span>v1.7.1 · monorepo</span>
+  </section>
+
+  <!-- ── 02 SIX C COMPONENTS LEDGER ───────────────────────────────────── -->
+  <section class="band" id="components">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="s2_eyebrow">02 / C COMPONENT SPECIFICATION</span></span>
+          <h2 class="sec-title" data-i18n="s2_title">Six components. One source of truth.</h2>
+        </div>
+        <p class="sec-desc" data-i18n="s2_desc">
+          Host-portable headers such as console_tokenize.h and console_log_buffer.h compile both on ESP32-S3 and natively under host GCC so wire parsing never drifts between firmware and Python tooling.
+        </p>
+      </div>
+
+      <div class="ledger">
+        <div class="ledger-row">
+          <span class="ledger-num">01</span>
+          <span class="ledger-name">esp-harness-console</span>
+          <span class="ledger-desc" data-i18n="c1_desc">Bidirectional line console (OK:, ERR:, EVT:, BEGIN..END) with bounded checked driver TX, asynchronous ESP_LOG ring isolation (?console-log), ?help count|json, and raw stream handoff.</span>
+          <span class="ledger-dep is-zero">LVGL: none</span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-num">02</span>
+          <span class="ledger-name">esp-harness-ota</span>
+          <span class="ledger-desc" data-i18n="c2_desc">Dual-slot USB serial OTA receiver over console raw stream handoff, windowed '+' flow control to prevent USB-JTAG ring drops, and incremental PSA SHA-256 verification.</span>
+          <span class="ledger-dep is-zero">LVGL: none</span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-num">03</span>
+          <span class="ledger-name">esp-harness-nvs</span>
+          <span class="ledger-desc" data-i18n="c3_desc">Schema-versioned NVS blob persistence with IEEE CRC32 integrity verification and atomic generation compare-and-swap writes.</span>
+          <span class="ledger-dep is-zero">LVGL: none</span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-num">04</span>
+          <span class="ledger-name">esp-harness-util</span>
+          <span class="ledger-desc" data-i18n="c4_desc">Zero-allocation tiny_json object field extractor designed for single-line serial snapshots and compiled directly into host WASM/DLL test harnesses.</span>
+          <span class="ledger-dep is-zero">LVGL: none</span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-num">05</span>
+          <span class="ledger-name">esp-harness-ui</span>
+          <span class="ledger-desc" data-i18n="c5_desc">Thread-safe LVGL 9 scene manager, mutex-locked proportional framebuffer ?dump with non-PSRAM fallback, critically damped spring/ease motion, and ?perf instrumentation.</span>
+          <span class="ledger-dep">LVGL 9.x</span>
+        </div>
+        <div class="ledger-row">
+          <span class="ledger-num">06</span>
+          <span class="ledger-name">boards/amoled-2.16</span>
+          <span class="ledger-desc" data-i18n="c6_desc">Waveshare ESP32-S3-Touch-AMOLED-2.16 BSP with machine-readable board.json, standalone PCF85063A RTC driver, and AXP2101 PMU telemetry driver.</span>
+          <span class="ledger-dep">ESP32-S3</span>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 03 DARK BAND: HOST ENGINEERING GUARDS ────────────────────────── -->
+  <section class="band-dark">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="s3_eyebrow">03 / HOST RELIABILITY GATES</span></span>
+          <h2 class="sec-title" data-i18n="s3_title">Every guard was earned by a real bench failure.</h2>
+        </div>
+        <p class="sec-desc" data-i18n="s3_desc">
+          The Python package encodes hard-won constraints from multi-agent hardware benches so regressions fail fast and loudly instead of corrupting measurements.
+        </p>
+      </div>
+
+      <div class="guards-grid">
+        <div class="guard-item">
+          <span class="guard-code">core/sdkconfig_guard.py</span>
+          <h3 class="guard-title" data-i18n="g1_t">Fragment Fingerprint Guard</h3>
+          <p class="guard-body" data-i18n="g1_d">Hashes normalized sdkconfig.defaults fragments before every build and drops stale generated sdkconfig files automatically so deleted flags never linger in firmware.</p>
+        </div>
+        <div class="guard-item">
+          <span class="guard-code">core/board_lock.py</span>
+          <h3 class="guard-title" data-i18n="g2_t">Kernel-Enforced Board Lock</h3>
+          <p class="guard-body" data-i18n="g2_d">Serializes physical port access across processes via OS file locks (msvcrt on Windows, flock on POSIX) with optional session leases for multi-step benchmarks.</p>
+        </div>
+        <div class="guard-item">
+          <span class="guard-code">core/measurement_guard.py</span>
+          <h3 class="guard-title" data-i18n="g3_t">ELF &amp; Uptime Continuity</h3>
+          <p class="guard-body" data-i18n="g3_d">Verifies identical firmware_elf_sha256 and strictly monotonic uptime_us across every step of an A/B run, aborting immediately on mid-run resets or reflashes.</p>
+        </div>
+        <div class="guard-item">
+          <span class="guard-code">core/hygiene.py · esp-harness check</span>
+          <h3 class="guard-title" data-i18n="g4_t">AST Portability &amp; Port Gate</h3>
+          <p class="guard-body" data-i18n="g4_d">Scans project Python trees to reject hardcoded COM ports, unguarded Windows paths, and stale protocol shims before code reaches CI or hardware.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 04 BUILT ON ESP-HARNESS ──────────────────────────────────────── -->
+  <section class="band">
+    <div class="wrap">
+      <div class="sec-head">
+        <div>
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="s4_eyebrow">04 / PRODUCTION SYSTEMS</span></span>
+          <h2 class="sec-title" data-i18n="s4_title">Two physical products on one stack.</h2>
+        </div>
+        <p class="sec-desc" data-i18n="s4_desc">
+          Both upper-layer hardware repositories consume esp-harness v2 directly without vendoring duplicate copies of console transport, OTA receivers, or host guards.
+        </p>
+      </div>
+
+      <div class="family-grid">
+        <article class="family-pane">
+          <div class="pane-top">
+            <span class="eyebrow"><span class="dot"></span>01 / DESK PANEL</span>
+            <h3 class="pane-title">esp32-agent-dashboard</h3>
+            <p class="pane-desc" data-i18n="p1_desc">
+              A 2.16-inch AMOLED desk instrument that stays quiet as a clock and weather view until Claude Code or Codex hands the turn back to you in warm gold.
+            </p>
+            <div class="pane-specs tnum">
+              <div><span class="fact-k">Display</span><span class="fact-v">480 x 480 AMOLED</span></div>
+              <div><span class="fact-k">Modules Used</span><span class="fact-v">core · util · bsp</span></div>
+            </div>
+          </div>
+          <div class="pane-links">
+            <a class="link-arrow" href="https://caldis.github.io/esp32-agent-dashboard/"><span data-i18n="explore_site">Visit Homepage</span><span class="arrow">→</span></a>
+            <a class="link-arrow" href="https://caldis.github.io/esp32-agent-dashboard/sim/"><span data-i18n="open_sim">1:1 Simulator</span><span class="arrow">→</span></a>
+          </div>
+        </article>
+
+        <article class="family-pane">
+          <div class="pane-top">
+            <span class="eyebrow"><span class="dot"></span><span data-i18n="p2_eyebrow">02 / AUTOMOTIVE TELEMETRY · PRIVATE</span></span>
+            <h3 class="pane-title">FL5 Vehicle Instrument</h3>
+            <p class="pane-desc" data-i18n="p2_desc">
+              Private Honda Civic Type R FL5 cockpit instrument system pairing a zero-LVGL OBD-II ESP-NOW bridge with circular 466x466 gauges on shared esp-harness-console and esp-harness-ota.
+            </p>
+            <div class="pane-specs tnum">
+              <div><span class="fact-k">Display</span><span class="fact-v">360 / 466 Round + Headless Bridge</span></div>
+              <div><span class="fact-k">Modules Used</span><span class="fact-v">console · ota · guards</span></div>
+            </div>
+          </div>
+          <div class="pane-links">
+            <span class="mono" style="font-size:0.76rem;color:var(--muted)" data-i18n="private_tag">Private hardware repository</span>
+            <a class="link-arrow" href="#architecture"><span data-i18n="inspect_arch">Inspect Bridge Topology</span><span class="arrow">→</span></a>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 05 QUICKSTART ────────────────────────────────────────────────── -->
+  <section class="band" id="quickstart">
+    <div class="wrap">
+      <div class="quick-grid">
+        <div>
+          <span class="eyebrow"><span class="dot"></span><span data-i18n="s5_eyebrow">05 / QUICKSTART</span></span>
+          <h2 class="sec-title" data-i18n="s5_title">From clone to verified hardware in four commands.</h2>
+          <p class="sec-desc" style="margin-top:18px" data-i18n="s5_desc">
+            Clone esp-harness alongside your firmware repository, install the editable CLI once, and bind your local board port in gitignored hardware.local.json.
+          </p>
+        </div>
+
+        <div class="quick-code">
+          <div class="quick-bar">
+            <span>SHELL · WINDOWS / LINUX / MACOS</span>
+            <button type="button" class="copy-btn" id="copy-quick" data-i18n="copy_btn">Copy</button>
+          </div>
+          <pre class="quick-pre" id="quick-text"><span class="c"># 1. Clone foundation alongside your ESP32 project</span>
+git clone https://github.com/Caldis/esp-harness
+pip install -e esp-harness/tools/esp-harness
+
+<span class="c"># 2. Verify toolchain, serial ports, and project hygiene</span>
+esp-harness doctor
+esp-harness check
+
+<span class="c"># 3. Build, flash, capture 1:1 framebuffer, and check for reboots</span>
+esp-harness cycle --json</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="foot-inner">
+    <span>esp-harness v2.0.0 · MIT License · Caldis</span>
+    <div class="foot-links">
+      <a href="https://github.com/Caldis/esp-harness">GitHub</a>
+      <a href="https://github.com/Caldis/esp-harness/blob/master/AGENTS.md">AGENTS.md</a>
+      <a href="https://caldis.github.io/esp32-agent-dashboard/">Agent Dashboard</a>
     </div>
   </div>
 </footer>
 
-</div>
+<script>
+const I18N = {
+  en: {
+    nav_agent: "Agent Dashboard",
+    nav_arch: "Architecture",
+    nav_comp: "Components",
+    nav_quick: "Quickstart",
+    hero_eyebrow: "00 / FOUNDATION · V2.0.0",
+    hero_title: "Hardware engineering, without the waiting room.",
+    hero_lead: "Modular ESP-IDF C components, a cross-platform Python CLI, and deterministic hardware verification gates shared across headless bridges and AMOLED instruments.",
+    hero_cta: "Start with Quickstart",
+    hero_github: "View Repository",
+    fact_sdk_k: "Target Runtime",
+    fact_mod_k: "Component Split",
+    fact_mod_v: "6 C Modules · LVGL Optional",
+    fact_gate_k: "Host Verification",
+    fact_gate_v: "101 Tests · ruff + mypy Clean",
+    fact_proto_k: "Wire Contract",
+    pipe_1: "Host CLI",
+    pipe_2: "Serial Frame",
+    pipe_3: "ESP32-S3",
+    pipe_4: "1:1 Evidence",
+    s1_eyebrow: "01 / MODULAR TOPOLOGY",
+    s1_title: "Take only the layers your hardware owns.",
+    s1_desc: "Version 2 decouples serial transport, dual-slot USB OTA, and NVS storage from LVGL. A headless CAN bridge links the exact same console protocol as a 480x480 AMOLED desktop display without pulling a single pixel of graphics code.",
+    prof_bridge_t: "Headless Bridge / Telemetry Node",
+    prof_bridge_d: "OBD-II CAN bridge, sensor nodes, and radio relays needing deterministic serial control and dual-slot USB OTA.",
+    prof_panel_t: "AMOLED Interactive Display",
+    prof_panel_d: "Desk panels and touch screens using locked framebuffer capture, motion springs, PMU/RTC BSP, and host simulation.",
+    prof_gauge_t: "Custom Render Engine + Shared Plumbing",
+    prof_gauge_d: "Automotive gauges with bespoke graphics pipelines that reuse esp-harness console, OTA, and host guards directly.",
+    m_console: "Framed serial I/O, G-7 tokenizer, async log ring",
+    m_ota: "Dual-slot USB serial OTA + PSA SHA-256",
+    m_nvs: "CRC32 + generation CAS blob persistence",
+    m_util: "Zero-alloc tiny_json shared with host WASM",
+    m_ui: "Locked ?dump, scenes, springs, ?perf",
+    m_bsp: "QSPI AMOLED, PCF85063A RTC, AXP2101 PMU",
+    dm_consumer: "Production Consumer",
+    dm_lvgl: "Graphics Overhead",
+    dm_budget: "Command Registry",
+    s2_eyebrow: "02 / C COMPONENT SPECIFICATION",
+    s2_title: "Six components. One source of truth.",
+    s2_desc: "Host-portable headers such as console_tokenize.h and console_log_buffer.h compile both on ESP32-S3 and natively under host GCC so wire parsing never drifts between firmware and Python tooling.",
+    c1_desc: "Bidirectional line console (OK:, ERR:, EVT:, BEGIN..END) with bounded checked driver TX, asynchronous ESP_LOG ring isolation (?console-log), ?help count|json, and raw stream handoff.",
+    c2_desc: "Dual-slot USB serial OTA receiver over console raw stream handoff, windowed '+' flow control to prevent USB-JTAG ring drops, and incremental PSA SHA-256 verification.",
+    c3_desc: "Schema-versioned NVS blob persistence with IEEE CRC32 integrity verification and atomic generation compare-and-swap writes.",
+    c4_desc: "Zero-allocation tiny_json object field extractor designed for single-line serial snapshots and compiled directly into host WASM/DLL test harnesses.",
+    c5_desc: "Thread-safe LVGL 9 scene manager, mutex-locked proportional framebuffer ?dump with non-PSRAM fallback, critically damped spring/ease motion, and ?perf instrumentation.",
+    c6_desc: "Waveshare ESP32-S3-Touch-AMOLED-2.16 BSP with machine-readable board.json, standalone PCF85063A RTC driver, and AXP2101 PMU telemetry driver.",
+    s3_eyebrow: "03 / HOST RELIABILITY GATES",
+    s3_title: "Every guard was earned by a real bench failure.",
+    s3_desc: "The Python package encodes hard-won constraints from multi-agent hardware benches so regressions fail fast and loudly instead of corrupting measurements.",
+    g1_t: "Fragment Fingerprint Guard",
+    g1_d: "Hashes normalized sdkconfig.defaults fragments before every build and drops stale generated sdkconfig files automatically so deleted flags never linger in firmware.",
+    g2_t: "Kernel-Enforced Board Lock",
+    g2_d: "Serializes physical port access across processes via OS file locks (msvcrt on Windows, flock on POSIX) with optional session leases for multi-step benchmarks.",
+    g3_t: "ELF & Uptime Continuity",
+    g3_d: "Verifies identical firmware_elf_sha256 and strictly monotonic uptime_us across every step of an A/B run, aborting immediately on mid-run resets or reflashes.",
+    g4_t: "AST Portability & Port Gate",
+    g4_d: "Scans project Python trees to reject hardcoded COM ports, unguarded Windows paths, and stale protocol shims before code reaches CI or hardware.",
+    s4_eyebrow: "04 / PRODUCTION SYSTEMS",
+    s4_title: "Two physical products on one stack.",
+    s4_desc: "Both upper-layer hardware repositories consume esp-harness v2 directly without vendoring duplicate copies of console transport, OTA receivers, or host guards.",
+    p1_desc: "A 2.16-inch AMOLED desk instrument that stays quiet as a clock and weather view until Claude Code or Codex hands the turn back to you in warm gold.",
+    p2_eyebrow: "02 / AUTOMOTIVE TELEMETRY · PRIVATE",
+    p2_desc: "Private Honda Civic Type R FL5 cockpit instrument system pairing a zero-LVGL OBD-II ESP-NOW bridge with circular 466x466 gauges on shared esp-harness-console and esp-harness-ota.",
+    explore_site: "Visit Homepage",
+    open_sim: "1:1 Simulator",
+    private_tag: "Private hardware repository",
+    inspect_arch: "Inspect Bridge Topology",
+    s5_eyebrow: "05 / QUICKSTART",
+    s5_title: "From clone to verified hardware in four commands.",
+    s5_desc: "Clone esp-harness alongside your firmware repository, install the editable CLI once, and bind your local board port in gitignored hardware.local.json.",
+    copy_btn: "Copy",
+    copied_btn: "Copied"
+  },
+  "zh-CN": {
+    nav_agent: "桌面代理副屏",
+    nav_arch: "模块化架构",
+    nav_comp: "C 组件规格",
+    nav_quick: "快速开始",
+    hero_eyebrow: "00 / 工程基础层 · V2.0.0",
+    hero_title: "嵌入式开发回路，<br>减去所有等待。",
+    hero_lead: "面向 AI 代理与硬件工程师的模块化 ESP-IDF C 组件、跨平台 Python CLI 与实机验证门禁，同时服务无屏车载桥接器与高分 AMOLED 硬件界面。",
+    hero_cta: "查看快速开始",
+    hero_github: "访问代码仓库",
+    fact_sdk_k: "运行环境",
+    fact_mod_k: "组件拆分",
+    fact_mod_v: "6 个 C 模块 · LVGL 可选",
+    fact_gate_k: "主机验证",
+    fact_gate_v: "101 项测试 · ruff/mypy 零错",
+    fact_proto_k: "串口协议",
+    pipe_1: "主机 CLI",
+    pipe_2: "串口协议帧",
+    pipe_3: "ESP32-S3",
+    pipe_4: "1:1 实机证据",
+    s1_eyebrow: "01 / 模块化拓扑",
+    s1_title: "只引入硬件真正需要的层级。",
+    s1_desc: "v2 版本将串口控制台、双槽 USB OTA 与 NVS 持久化彻底与 LVGL 解耦。无屏 OBD-II 桥接器与 480x480 AMOLED 桌面屏共用完全一致的协议源码，前者不带入任何图形库开销。",
+    prof_bridge_t: "无屏桥接器 / 遥测节点",
+    prof_bridge_d: "OBD-II CAN 桥、传感器节点与无线中继：只需确定性串口控制与双槽 USB OTA。",
+    prof_panel_t: "AMOLED 交互硬件屏",
+    prof_panel_d: "桌面副屏与触控终端：完整使用带锁截屏、弹簧动效、PMU/RTC 板级驱动与主机模拟器。",
+    prof_gauge_t: "自研渲染引擎 + 公共管线",
+    prof_gauge_d: "车载精密仪表：保留定制图形管线，直接复用 esp-harness 控制台、OTA 与主机门禁。",
+    m_console: "带帧串口 I/O、G-7 分词器、异步日志环",
+    m_ota: "双槽 USB 串口 OTA + 增量 PSA SHA-256",
+    m_nvs: "带 CRC32 校验与代际 CAS 的 NVS 存储",
+    m_util: "零动态分配 tiny_json，与主机 WASM 共源",
+    m_ui: "带锁 ?dump、场景管理、弹簧曲线与 ?perf",
+    m_bsp: "QSPI AMOLED、PCF85063A RTC、AXP2101 PMU",
+    dm_consumer: "上层生产项目",
+    dm_lvgl: "图形库开销",
+    dm_budget: "命令注册预算",
+    s2_eyebrow: "02 / C 组件规格表",
+    s2_title: "六个组件，同一份唯一真源。",
+    s2_desc: "console_tokenize.h 与 console_log_buffer.h 等主机可移植头文件同时在 ESP32-S3 与本机 GCC 下编译对拍，保证固件解析与 Python 工具链永不漂移。",
+    c1_desc: "双向行协议控制台（OK:/ERR:/EVT:/BEGIN..END），内置有界校验发送、异步 ESP_LOG 隔离队列（?console-log）、?help count|json 及裸流交接接口。",
+    c2_desc: "基于控制台裸流交接的双槽 USB 串口 OTA 接收端，使用窗口 '+' 流控避免 USB-JTAG 环形缓冲丢字节，支持增量 PSA SHA-256 校验。",
+    c3_desc: "带协议版本号、IEEE CRC32 校验和原子代际 CAS 写入机制的 NVS 结构化配置存储。",
+    c4_desc: "面向单行串口快照的零分配 tiny_json 字段解析器，可直接编入主机 WASM/DLL 合约测试。",
+    c5_desc: "线程安全的 LVGL 9 场景框架、持锁等比帧缓冲 ?dump（支持无 PSRAM 回退）、临界阻尼弹簧动效与 ?perf 性能监控。",
+    c6_desc: "Waveshare ESP32-S3-Touch-AMOLED-2.16 板级支持包，内置声明式 board.json 及独立 PCF85063A RTC、AXP2101 PMU 驱动。",
+    s3_eyebrow: "03 / 主机可靠性门禁",
+    s3_title: "每一条门禁都来自真实的台架事故。",
+    s3_desc: "Python 工具包将多代理并行操作实体开发板时踩过的坑固化为自动检查，让配置漂移、端口冲突与中途重启第一时间显性暴露。",
+    g1_t: "配置片段指纹守卫",
+    g1_d: "每次编译前对规范化后的 sdkconfig.defaults 片段计算 SHA-256 指纹，片段变更即自动清理陈旧 sdkconfig，杜绝已删除开关残留。",
+    g2_t: "操作系统级板卡互斥锁",
+    g2_d: "使用内核文件锁（Windows msvcrt / POSIX flock）串行化跨进程串口访问，并支持多步骤测量租约防止中途抢占刷机。",
+    g3_t: "ELF 与运行时间连续性守卫",
+    g3_d: "在多轮基准或 A/B 测试的每一步核对 firmware_elf_sha256 不变且 uptime_us 严格递增，任何重启或重刷立即中止本次测量。",
+    g4_t: "AST 可移植性与端口门禁",
+    g4_d: "静态扫描项目 Python 源码树，拦截硬编码 COM 端口、未加平台守卫的 Windows 路径以及重复的旧版协议兼容层。",
+    s4_eyebrow: "04 / 上层实装系统",
+    s4_title: "两套硬件产品，共用同一底层。",
+    s4_desc: "两个上层仓库均直接消费 esp-harness v2，不再在各自仓库里维护控制台传输、OTA 接收端或主机守卫的重复拷贝。",
+    p1_desc: "2.16 英寸 AMOLED 桌面硬件副屏：平时静默显示时钟与天气，当 Claude Code 或 Codex 交还回合时亮起琥珀金环提醒。",
+    p2_eyebrow: "02 / 车载遥测仪表 · 私有项目",
+    p2_desc: "本田 Civic Type R FL5 实车座舱仪表系统（私有仓库）：无屏 OBD-II ESP-NOW 桥接器与 466x466 圆屏仪表共用 esp-harness-console 与 esp-harness-ota。",
+    explore_site: "访问项目主页",
+    open_sim: "打开 1:1 模拟器",
+    private_tag: "私有硬件项目（未公开仓库）",
+    inspect_arch: "查看桥接拓扑",
+    s5_eyebrow: "05 / 快速开始",
+    s5_title: "四条命令，从克隆走到真机验证。",
+    s5_desc: "将 esp-harness 克隆至固件仓库同级目录，安装可编辑 CLI，并把本机端口写入已被 git 忽略的 hardware.local.json。",
+    copy_btn: "复制",
+    copied_btn: "已复制"
+  }
+};
 
+const BENCH_PRESETS = {
+  doctor: {
+    cmd: "esp-harness doctor --json",
+    status: "ENV READY · IDF v6.0.1",
+    stages: [0],
+    out: `{
+  <span class="k">"ok"</span>: <span class="ok">true</span>,
+  <span class="k">"idf_version"</span>: "ESP-IDF v6.0.1",
+  <span class="k">"runner"</span>: "WindowsEimRunner (MSYSTEM stripped)",
+  <span class="k">"port_resolution"</span>: ["cli --port", "hardware.local.json", "harness.json", "auto"],
+  <span class="k">"components"</span>: [
+    "esp-harness-console", "esp-harness-ota", "esp-harness-nvs",
+    "esp-harness-util", "esp-harness-ui", "esp-harness-core"
+  ]
+}`
+  },
+  build: {
+    cmd: "esp-harness build --json",
+    status: "0 WARNINGS · 3.00 MB",
+    stages: [0, 2],
+    out: `<span class="k">[sdkconfig_guard]</span> fragments sha256 matched (no stale Kconfig)
+<span class="k">[idf.py build]</span>    esp32s3 · ninja · 0 warnings
+<span class="k">[provenance]</span>      wrote .harness/build-provenance.json
+{
+  <span class="k">"ok"</span>: <span class="ok">true</span>,
+  <span class="k">"binary_bytes"</span>: <span class="hi">3005504</span>,
+  <span class="k">"elf_sha256"</span>: "a44349270ea67c51...",
+  <span class="k">"fresh_elf"</span>: <span class="ok">true</span>
+}`
+  },
+  check: {
+    cmd: "esp-harness check --json",
+    status: "0 FINDINGS · GATE PASS",
+    stages: [0],
+    out: `<span class="k">[hygiene]</span> scanning Python AST + harness.json + component shims
+{
+  <span class="k">"ok"</span>: <span class="ok">true</span>,
+  <span class="k">"hardcoded_ports"</span>: 0,
+  <span class="k">"unguarded_platform_paths"</span>: 0,
+  <span class="k">"duplicate_protocol_shims"</span>: 0,
+  <span class="k">"manifest_parity"</span>: <span class="ok">"26/26 commands exact"</span>
+}`
+  },
+  cycle: {
+    cmd: "esp-harness cycle --size 480 --json",
+    status: "NO REBOOT · 480x480 CAPTURED",
+    stages: [0, 1, 2, 3],
+    out: `<span class="k">&gt;&gt;</span> ?ping           <span class="ok">OK: pong</span>
+<span class="k">&gt;&gt;</span> ?hw             <span class="ok">OK: pmu_0x34 rtc_0x51 touch_0x5a imu_0x6b</span>
+<span class="k">&gt;&gt;</span> ?perf           <span class="ok">OK: drawn=0 overrun=0 busy_pct=0.0</span>
+<span class="k">&gt;&gt;</span> ?dump 480       <span class="hi">DUMP_BEGIN w=480 h=480 fmt=RGB565LE</span> .. <span class="ok">DUMP_END</span>
+{
+  <span class="k">"verified"</span>: <span class="ok">true</span>,
+  <span class="k">"measurement_guard"</span>: { <span class="k">"no_reboot"</span>: <span class="ok">true</span>, <span class="k">"checks"</span>: 7 }
+}`
+  }
+};
+
+const PROFILES = {
+  bridge: {
+    on: ["console", "ota"],
+    consumer: { en: "esp32-vehicle-dashboard (bridge)", "zh-CN": "esp32-vehicle-dashboard（OBD 桥固件）" },
+    lvgl: { en: "0 KB (zero LVGL)", "zh-CN": "0 KB（零 LVGL 依赖）" },
+    budget: { en: "160 commands (default)", "zh-CN": "160 条命令（默认预算）" },
+    cmake: `# firmware/bridge/CMakeLists.txt (headless ESP32-S3-Zero)
+list(APPEND EXTRA_COMPONENT_DIRS
+    "\${_ESP_HARNESS_ROOT}/components/esp-harness-console"
+    "\${_ESP_HARNESS_ROOT}/components/esp-harness-ota"
+)`
+  },
+  panel: {
+    on: ["console", "util", "ui", "bsp"],
+    consumer: { en: "esp32-agent-dashboard (480x480)", "zh-CN": "esp32-agent-dashboard（480x480 桌面屏）" },
+    lvgl: { en: "LVGL 9.x + locked ?dump", "zh-CN": "LVGL 9.x + 持锁 ?dump 截屏" },
+    budget: { en: "160 commands + ?stat/?perf", "zh-CN": "160 条命令 + ?stat/?perf" },
+    cmake: `# main/CMakeLists.txt (Waveshare 2.16" AMOLED)
+list(APPEND EXTRA_COMPONENT_DIRS
+    "\${_ESP_HARNESS_ROOT}/components"
+    "\${_ESP_HARNESS_ROOT}/boards"
+)
+# REQUIRES esp-harness-core esp-harness-util esp32_s3_touch_amoled_2_16`
+  },
+  gauge: {
+    on: ["console", "ota"],
+    consumer: { en: "esp32-vehicle-dashboard (gauge)", "zh-CN": "esp32-vehicle-dashboard（FL5 圆屏表）" },
+    lvgl: { en: "Project-owned LVGL 9.4", "zh-CN": "项目自研 LVGL 9.4 管线" },
+    budget: { en: "165 commands (diagnostics)", "zh-CN": "165 条命令（诊断表盘扩展）" },
+    cmake: `# main/CMakeLists.txt (override console capacity on shared target)
+idf_component_get_property(console_lib esp-harness-console COMPONENT_LIB)
+target_compile_definitions(\${console_lib} PUBLIC CONSOLE_MAX_COMMANDS=165)`
+  }
+};
+
+const urlLang = new URLSearchParams(location.search).get("lang");
+let currentLang = (urlLang && I18N[urlLang]) ? urlLang : (localStorage.getItem("caldis_site_lang") || "en");
+if (!I18N[currentLang]) currentLang = "en";
+let currentProfile = "bridge";
+
+function applyLang(lang) {
+  currentLang = lang;
+  localStorage.setItem("caldis_site_lang", lang);
+  document.documentElement.lang = lang;
+  const dict = I18N[lang];
+  document.querySelectorAll("[data-i18n]").forEach(el => {
+    const key = el.getAttribute("data-i18n");
+    if (!dict[key]) return;
+    if (key === "hero_title") el.innerHTML = dict[key];
+    else el.textContent = dict[key];
+  });
+  document.querySelectorAll(".lang-switch button").forEach(btn => {
+    btn.classList.toggle("is-active", btn.getAttribute("data-lang") === lang);
+  });
+  renderProfile(currentProfile);
+}
+
+function renderBench(key) {
+  const p = BENCH_PRESETS[key];
+  document.getElementById("bench-cmd-line").textContent = p.cmd;
+  document.getElementById("bench-status-text").textContent = p.status;
+  document.getElementById("bench-output").innerHTML = p.out;
+  document.querySelectorAll(".bench-tab").forEach(b => {
+    b.classList.toggle("is-active", b.getAttribute("data-cmd") === key);
+  });
+  document.querySelectorAll(".pipe-node").forEach(n => {
+    const idx = Number(n.getAttribute("data-stage"));
+    n.classList.toggle("is-hot", p.stages.includes(idx));
+  });
+}
+
+function renderProfile(key) {
+  currentProfile = key;
+  const p = PROFILES[key];
+  document.querySelectorAll(".profile-btn").forEach(b => {
+    b.classList.toggle("is-active", b.getAttribute("data-profile") === key);
+  });
+  document.querySelectorAll(".mod-cell").forEach(cell => {
+    const on = p.on.includes(cell.getAttribute("data-mod"));
+    cell.classList.toggle("is-on", on);
+    cell.classList.toggle("is-off", !on);
+  });
+  document.getElementById("dm-consumer").textContent = p.consumer[currentLang];
+  document.getElementById("dm-lvgl").textContent = p.lvgl[currentLang];
+  document.getElementById("dm-budget").textContent = p.budget[currentLang];
+  document.getElementById("cmake-snippet").textContent = p.cmake;
+}
+
+document.querySelectorAll(".lang-switch button").forEach(btn => {
+  btn.addEventListener("click", () => applyLang(btn.getAttribute("data-lang")));
+});
+document.querySelectorAll(".bench-tab").forEach(btn => {
+  btn.addEventListener("click", () => renderBench(btn.getAttribute("data-cmd")));
+});
+document.querySelectorAll(".profile-btn").forEach(btn => {
+  btn.addEventListener("click", () => renderProfile(btn.getAttribute("data-profile")));
+});
+document.getElementById("copy-quick").addEventListener("click", () => {
+  const txt = document.getElementById("quick-text").textContent;
+  navigator.clipboard?.writeText(txt);
+  const btn = document.getElementById("copy-quick");
+  btn.textContent = I18N[currentLang].copied_btn;
+  setTimeout(() => { btn.textContent = I18N[currentLang].copy_btn; }, 1600);
+});
+
+renderBench("doctor");
+applyLang(currentLang);
+</script>
 </body>
 </html>
