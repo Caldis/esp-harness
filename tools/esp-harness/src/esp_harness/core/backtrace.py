@@ -26,7 +26,7 @@ import os
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass, asdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
@@ -45,6 +45,7 @@ _ADDR_RE = re.compile(r"0x[0-9a-fA-F]+")
 # A single addr2line `-pfiaC` output line. Examples we handle::
 #
 #   0x40083a91: my_function at C:/path/file.c:42
+#   0x40083a91: my_function at D:\path\file.c:42
 #   0x4008b7f1: other_fn at ??:0
 #    (inlined by) inner_fn at /path/file.c:35
 #   0x4008b7f1: ?? ??:0
@@ -52,7 +53,7 @@ _FRAME_RE = re.compile(
     r"^(?P<addr>0x[0-9a-fA-F]+)?:?\s*"
     r"(?:\(inlined by\)\s*)?"
     r"(?P<fn>[^\s][^\n]*?)\s+at\s+"
-    r"(?P<file>[^\s:]+):(?P<line>\d+|\?)",
+    r"(?P<file>(?:[A-Za-z]:)?[^\s:]+):(?P<line>\d+|\?)",
 )
 
 
@@ -107,28 +108,28 @@ def _addr2line_binary(env: dict[str, str]) -> str | None:
     RISC-V boards (C3/C6/H2/P4) need `riscv32-esp-elf-addr2line` — TODO
     once we have a non-Xtensa project to test against.
     """
-    name = "xtensa-esp32-elf-addr2line"
-    # Windows quirk: a subprocess env dict will often have BOTH `Path`
-    # (the live Windows env) and `PATH` (passed-through from POSIX-style
-    # callers / Git Bash). The Windows-style `Path` is the one with the
-    # ESP-IDF toolchain prepended; `PATH` is typically the stale parent
-    # process's POSIX-style copy. Try both, and take whichever resolves.
+    names = (
+        "xtensa-esp32s3-elf-addr2line",
+        "xtensa-esp32-elf-addr2line",
+        "riscv32-esp-elf-addr2line",
+    )
     candidates = [
         env.get("Path"),
         env.get("PATH"),
         os.environ.get("Path"),
         os.environ.get("PATH"),
     ]
-    for p in candidates:
-        if not p:
-            continue
-        found = shutil.which(name, path=p)
-        if found:
-            return found
-        if not name.endswith(".exe"):
-            found = shutil.which(name + ".exe", path=p)
+    for name in names:
+        for p in candidates:
+            if not p:
+                continue
+            found = shutil.which(name, path=p)
             if found:
                 return found
+            if not name.endswith(".exe"):
+                found = shutil.which(name + ".exe", path=p)
+                if found:
+                    return found
     return None
 
 

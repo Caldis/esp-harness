@@ -1,0 +1,39 @@
+{
+  "schema": "esp-harness-board/v1",
+  "id": "esp32_s3_touch_amoled_2_16",
+  "name": "Waveshare ESP32-S3-Touch-AMOLED-2.16",
+  "target": "esp32s3",
+  "flash_size_mb": 16,
+  "psram": {
+    "size_mb": 8,
+    "mode": "oct"
+  },
+  "console": {
+    "transport": "usb_serial_jtag",
+    "vid": "0x303A",
+    "pid": "0x1001"
+  },
+  "display": {
+    "controller": "CO5300",
+    "bus": "qspi",
+    "width": 480,
+    "height": 480,
+    "shape": "square",
+    "color_format": "RGB565LE"
+  },
+  "i2c_bus": {
+    "scl_gpio": 14,
+    "sda_gpio": 15,
+    "devices": {
+      "pmu": { "chip": "AXP2101", "addr": "0x34" },
+      "rtc": { "chip": "PCF85063A", "addr": "0x51" },
+      "touch": { "chip": "CST9217", "addr": "0x5A" },
+      "imu": { "chip": "QMI8658", "addr": "0x6B" }
+    }
+  },
+  "buttons": {
+    "boot_gpio": 0,
+    "user_gpio": 18,
+    "pwr_source": "axp2101_irq"
+  }
+}

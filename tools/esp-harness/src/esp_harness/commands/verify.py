@@ -5,7 +5,8 @@ import argparse
 from pathlib import Path
 
 from esp_harness.core.config import load_config
-from esp_harness.exit_codes import OK, VERIFY_FAILED, NO_DEVICE
+from esp_harness.core.ports import resolve_port
+from esp_harness.exit_codes import OK, VERIFY_FAILED
 from esp_harness.output import Output
 
 
@@ -26,36 +27,41 @@ def add_subparser(sub, add_common_flags) -> None:
     p.add_argument("--tolerance", type=float, default=1.5,
                    help="Max mean absolute per-channel difference (0-255) to still pass. "
                         "Default 1.5 absorbs clock digits and antialiasing jitter.")
-    p.add_argument("--size", type=int, default=466,
-                   help="Capture size (default 466 = full panel). Downsampling hides "
+    p.add_argument("--size", type=int, default=None,
+                   help="Capture size (default: harness.json screen_size, or 480). Downsampling hides "
                         "exactly the defects a visual regression is meant to catch.")
     add_common_flags(p)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
     cfg = load_config()
-    port = args.port or (cfg.port if cfg else None)
+    port, pcode = resolve_port(
+        getattr(args, "port", None),
+        config_port=cfg.port if cfg and cfg.port else None,
+        board=cfg.board if cfg and cfg.board else None,
+        project_dir=cfg.config_path if cfg else None,
+        output=output,
+    )
     if not port:
-        output.failure(exit_code=NO_DEVICE, error="No port specified and none in harness.json")
-        return NO_DEVICE
+        return pcode
 
+    size = getattr(args, "size", None) or (cfg.screen_size if cfg else 480) or 480
     out_path = args.out or ".harness/latest.png"
     out_full = Path(out_path)
     out_full.parent.mkdir(parents=True, exist_ok=True)
 
     from esp_harness.commands import screenshot as cmd_screenshot
-    import types
+    from esp_harness.commands.cycle import _SilentOutput
 
-    # Mirror screenshot's full argparse surface: out must be a Path (it
-    # calls .resolve()), and baud/timeout must exist with their CLI
-    # defaults (timeout=None → auto-scale).
-    fake_args = types.SimpleNamespace(
-        port=port, out=out_full, size=getattr(args, "size", 466),
+    fake_args = argparse.Namespace(
+        port=port, out=out_full, size=size,
         baud=115200, timeout=None,
-        json=getattr(args, "json", False),
+        json=False,
         verbose=getattr(args, "verbose", False),
     )
-    fake_output = Output(json_mode=False, verbose=False)
+    fake_output: Output = (
+        _SilentOutput(verbose=False) if output.json_mode else Output(json_mode=False, verbose=False)
+    )
     code = cmd_screenshot.run(fake_args, fake_output)
 
     if code != OK:

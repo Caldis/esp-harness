@@ -18,7 +18,6 @@ import pytest
 
 from esp_harness.client import (
     ReplyEvent,
-    SessionHandle,
     TransportError,
     open_persistent_session,
 )
@@ -39,6 +38,7 @@ class _MockServer:
         self.sock.listen(1)
         self.port = self.sock.getsockname()[1]
         self.received: list[str] = []
+        self.accept_count: int = 0
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._serve, daemon=True)
         self._thread.start()
@@ -79,6 +79,7 @@ class _MockServer:
                     conn, _ = self.sock.accept()
                 except OSError:
                     return
+                self.accept_count += 1
                 with self._client_lock:
                     self._client_sock = conn
                 self._handle(conn)
@@ -361,3 +362,4 @@ def test_reuse_same_session_across_many_pushes_no_reconnect(mock_server):
                 break
     assert ok == 50
     assert len(mock_server.received) == 50
+    assert mock_server.accept_count == 1, f"expected 1 accept, got {mock_server.accept_count}"

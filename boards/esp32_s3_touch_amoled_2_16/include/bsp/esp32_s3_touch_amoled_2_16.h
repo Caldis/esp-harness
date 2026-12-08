@@ -27,7 +27,7 @@
 #define BSP_CAPS_IMU            0
 
 /**************************************************************************************************
- * ESP-SparkBot-BSP pinout
+ * Waveshare ESP32-S3-Touch-AMOLED-2.16 pinout
  **************************************************************************************************/
 
 /* I2C */
@@ -67,9 +67,9 @@ extern "C" {
  *
  * I2C interface
  *
- * There are two devices connected to I2C peripheral:
- *  - QMA7981 Inertial measurement unit
- *  - OV2640 Camera module
+ * On-board I2C bus devices (Waveshare ESP32-S3-Touch-AMOLED-2.16):
+ *  - CST9217 capacitive touch controller
+ *  - PCF85063A RTC, AXP2101 PMIC, QMI8658 IMU, ES8311 audio codec
  **************************************************************************************************/
 #define BSP_I2C_NUM     CONFIG_BSP_I2C_NUM
 
@@ -274,7 +274,7 @@ lv_indev_t *bsp_display_get_input_dev(void);
 /**
  * @brief Take LVGL mutex
  *
- * @param timeout_ms Timeout in [ms]. 0 will block indefinitely.
+ * @param timeout_ms Timeout in [ms]. Pass (uint32_t)-1 to block indefinitely; 0 is non-blocking.
  * @return true  Mutex was taken
  * @return false Mutex was NOT taken
  */

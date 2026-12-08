@@ -195,3 +195,53 @@ def detect_one_esp_port() -> tuple[PortInfo | None, list[PortInfo]]:
     if len(tier_a) == 0 and len(tier_b) == 1:
         return tier_b[0], candidates
     return None, candidates
+
+
+def resolve_port(
+    requested: str | None = None,
+    *,
+    config_port: str | None = None,
+    board: str | None = None,
+    project_dir=None,
+    output=None,
+    emit_failure: bool = True,
+) -> tuple[str | None, int]:
+    """Canonical port resolution shared across all CLI commands.
+
+    Priority order:
+      1. Explicit CLI ``--port`` (`requested`)
+      2. Project-local ``hardware.local.json`` (if present and has a matching board/default port)
+      3. ``harness.json`` ``port`` (`config_port`)
+      4. Single unambiguous ESP32 port from :func:`detect_one_esp_port`
+    """
+    from esp_harness.exit_codes import AMBIGUOUS_DEVICE, NO_DEVICE, OK
+
+    if requested:
+        return requested, OK
+
+    # Optional machine-local hardware registry (hardware.local.json)
+    try:
+        from esp_harness.core.hardware_registry import lookup_local_port  # type: ignore[import-not-found]
+        local_port = lookup_local_port(board=board, project_dir=project_dir)
+        if local_port:
+            return local_port, OK
+    except Exception:
+        pass
+
+    if config_port:
+        return config_port, OK
+
+    chosen, candidates = detect_one_esp_port()
+    if chosen is not None:
+        return chosen.port, OK
+    if not candidates:
+        if emit_failure and output is not None:
+            output.failure(exit_code=NO_DEVICE, error="No ESP32 port found.")
+        return None, NO_DEVICE
+    if emit_failure and output is not None:
+        output.failure(
+            exit_code=AMBIGUOUS_DEVICE,
+            error=f"Ambiguous: {len(candidates)} candidates. Pass --port.",
+            details={"candidates": [c.to_dict() for c in candidates]},
+        )
+    return None, AMBIGUOUS_DEVICE

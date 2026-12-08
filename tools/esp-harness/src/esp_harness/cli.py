@@ -19,11 +19,13 @@ import traceback
 # session defaults to a legacy CP (cp936 / cp1252 / similar); the user
 # shouldn't have to know about chcp 65001 to get readable output.
 if sys.platform == "win32":
-    try:
-        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
-    except Exception:
-        pass
+    for _stream in (sys.stdout, sys.stderr):
+        _reconf = getattr(_stream, "reconfigure", None)
+        if callable(_reconf):
+            try:
+                _reconf(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     # Best-effort: ask cmd.exe / PowerShell to switch its code page.
     # Failure is non-fatal — reconfigure above already covers most cases.
     try:
@@ -39,6 +41,8 @@ from esp_harness.commands import audio as cmd_audio
 from esp_harness.commands import backtrace as cmd_backtrace
 from esp_harness.commands import bench as cmd_bench
 from esp_harness.commands import build as cmd_build
+from esp_harness.commands import check as cmd_check
+from esp_harness.commands import clean_harness as cmd_clean_harness
 from esp_harness.commands import console as cmd_console
 from esp_harness.commands import doctor as cmd_doctor
 from esp_harness.commands import manifest as cmd_manifest
@@ -83,7 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
                 cmd_screenshot, cmd_audio, cmd_console, cmd_manifest,
                 cmd_backtrace, cmd_bench, cmd_sim, cmd_new, cmd_init,
                 cmd_create, cmd_add, cmd_remove, cmd_doctor, cmd_test, cmd_adversarial,
-                cmd_list_modules, cmd_cycle, cmd_verify):
+                cmd_list_modules, cmd_cycle, cmd_verify, cmd_check, cmd_clean_harness):
         mod.add_subparser(sub, _add_common_flags)
 
     return parser
@@ -146,6 +150,10 @@ def main(argv: list[str] | None = None) -> int:
             exit_code = cmd_cycle.run(args, output)
         elif args.command == "verify":
             exit_code = cmd_verify.run(args, output)
+        elif args.command == "check":
+            exit_code = cmd_check.run(args, output)
+        elif args.command == "clean-harness":
+            exit_code = cmd_clean_harness.run(args, output)
         else:
             parser.print_help(sys.stderr)
             exit_code = CLI_MISUSE

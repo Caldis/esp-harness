@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
 
 from esp_harness.core.modules import MODULE_REGISTRY, get_module, list_all_modules
 
@@ -50,6 +49,7 @@ def test_remove_deletes_files(tmp_path: Path):
     m = get_module("bridge")
     assert m is not None
     created = m.scaffold(tmp_path, project_name="test_proj")
+    assert created
     removed = m.remove(tmp_path)
     for f in removed:
         assert not (tmp_path / f).exists(), f"Expected {f} to be removed"

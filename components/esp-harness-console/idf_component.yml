@@ -1,0 +1,12 @@
+## esp-harness-console — zero-LVGL line-protocol console for ESP-IDF
+version: "2.0.0"
+description: >-
+  Board-agnostic, zero-LVGL line-protocol console (OK/ERR/EVT + framed
+  multi-line payloads + raw binary stream handoff + queued ESP_LOG ring
+  buffer) for AI-driven ESP32 development.
+url: https://github.com/Caldis/esp-harness/tree/master/components/esp-harness-console
+repository: https://github.com/Caldis/esp-harness.git
+license: MIT
+
+dependencies:
+  idf: ">=5.2"

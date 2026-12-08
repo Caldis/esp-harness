@@ -1,0 +1,79 @@
+menu "ESP Harness Console"
+
+    choice HARNESS_CONSOLE_TRANSPORT
+        prompt "Console transport"
+        default HARNESS_CONSOLE_TRANSPORT_USB_SERIAL_JTAG if SOC_USB_SERIAL_JTAG_SUPPORTED
+        default HARNESS_CONSOLE_TRANSPORT_UART
+        help
+            Select the serial transport used by esp-harness-console.
+
+        config HARNESS_CONSOLE_TRANSPORT_USB_SERIAL_JTAG
+            bool "USB Serial/JTAG"
+            depends on SOC_USB_SERIAL_JTAG_SUPPORTED
+
+        config HARNESS_CONSOLE_TRANSPORT_UART
+            bool "UART"
+    endchoice
+
+    config HARNESS_CONSOLE_UART_NUM
+        int "UART port number"
+        depends on HARNESS_CONSOLE_TRANSPORT_UART
+        default 0
+        range 0 2
+        help
+            UART controller index used when transport is UART.
+
+    config HARNESS_CONSOLE_UART_BAUD
+        int "UART baud rate"
+        depends on HARNESS_CONSOLE_TRANSPORT_UART
+        default 115200
+        range 9600 2000000
+        help
+            UART baud rate used when transport is UART.
+
+    config HARNESS_CONSOLE_MAX_COMMANDS
+        int "Maximum registered console commands"
+        default 160
+        range 16 512
+        help
+            Static command registry capacity (built-in commands included).
+
+    config HARNESS_CONSOLE_MAX_LINE
+        int "Maximum command/reply line length (bytes)"
+        default 1024
+        range 256 4096
+        help
+            Maximum bytes per incoming command line and per OK:/ERR: reply line.
+
+    config HARNESS_CONSOLE_RX_BUF_SIZE
+        int "Driver RX ring buffer size (bytes)"
+        default 1024
+        range 512 4096
+        help
+            Keep at 1024 on RAM-constrained targets so internal DMA heaps retain
+            large contiguous blocks for display framebuffers.
+
+    config HARNESS_CONSOLE_TX_BUF_SIZE
+        int "Driver TX ring buffer size (bytes)"
+        default 8192
+        range 1024 16384
+        help
+            Driver TX ring buffer size for multi-line payloads and screenshots.
+
+    config HARNESS_CONSOLE_TASK_STACK
+        int "Console task stack size (bytes)"
+        default 8192
+        range 4096 16384
+        help
+            Stack size allocated to the console FreeRTOS task.
+
+    config HARNESS_CONSOLE_LOG_QUEUE
+        bool "Queue ESP_LOG output to prevent reply interleaving"
+        default y
+        help
+            Route ESP_LOG* through a bounded non-blocking ring buffer drained
+            only by the console task outside command replies. Prevents logs
+            from corrupting OK:/ERR:/BEGIN..END frames and prevents UI tasks
+            from blocking on USB TX.
+
+endmenu

@@ -25,7 +25,6 @@ from esp_harness.core import patches
 from esp_harness.core import ports as ports_mod
 from esp_harness.core import serial_io
 from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
     BUILD_FAILED,
     DEVICE_BUSY,
     FLASH_FAILED,
@@ -59,14 +58,7 @@ def add_subparser(sub, add_common_flags) -> None:
 
 
 def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    if requested:
-        return requested, OK
-    chosen, candidates = ports_mod.detect_one_esp_port()
-    if chosen is not None:
-        return chosen.port, OK
-    if not candidates:
-        return None, NO_DEVICE
-    return None, AMBIGUOUS_DEVICE
+    return ports_mod.resolve_port(requested, output=output, emit_failure=False)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:

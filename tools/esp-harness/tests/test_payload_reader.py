@@ -13,7 +13,6 @@ The corpus below pins the contract.
 
 from __future__ import annotations
 
-import pytest
 
 from esp_harness.core.parser import (
     PayloadFollowsReader,
@@ -69,17 +68,36 @@ def test_payload_follows_self_describing():
     assert "tag=HELP" in evt.meta
 
 
-def test_payload_with_evt_in_between():
-    """An EVT line that arrives while we're collecting payload body
-    should be folded into the body — only the matching <TAG>_END
-    closes the block. This is what the wire actually looks like: the
-    device can emit EVTs from other tasks while a payload is in
-    flight, and the framing is sacred."""
+def test_payload_with_evt_before_begin_is_surfaced():
+    """An out-of-band EVT arriving between `OK: ... tag=HEALTH` and
+    `HEALTH_BEGIN` must be yielded as an `evt` without poisoning the
+    subsequent payload body or breaking BEGIN detection."""
+    r = PayloadFollowsReader()
+    lines = [
+        "OK: payload follows tag=HEALTH",
+        "EVT: tick uptime_s=41",
+        "I (1234) wifi:rssi=-55",
+        "HEALTH_BEGIN fmt=json bytes=20",
+        '{"uptime_s":42,',
+        '"foo":"bar"}',
+        "HEALTH_END",
+    ]
+    events = _collect(r, lines)
+    assert [e.kind for e in events] == ["evt", "log", "payload"]
+    assert events[0].text == "tick uptime_s=41"
+    assert events[2].tag == "HEALTH"
+    assert events[2].blob == '{"uptime_s":42,\n"foo":"bar"}'
+
+
+def test_payload_with_evt_inside_body_stays_framed():
+    """An EVT line that arrives AFTER `<TAG>_BEGIN` while collecting payload
+    body stays inside the frame until the matching `<TAG>_END`."""
     r = PayloadFollowsReader()
     lines = [
         "OK: payload follows tag=HEALTH",
         "HEALTH_BEGIN fmt=json bytes=20",
         '{"uptime_s":42,',
+        "EVT: interleaved_inside_body",
         '"foo":"bar"}',
         "HEALTH_END",
     ]
@@ -88,6 +106,7 @@ def test_payload_with_evt_in_between():
     assert events[0].kind == "payload"
     assert events[0].tag == "HEALTH"
     assert "uptime_s" in events[0].blob
+    assert "EVT: interleaved_inside_body" in events[0].blob
     assert "foo" in events[0].blob
 
 
@@ -251,10 +270,10 @@ def test_ok_with_tag_but_no_following_block_is_legal():
     r = PayloadFollowsReader()
     list(r.feed("OK: payload follows tag=HEALTH"))
     assert r.in_payload
-    # An unrelated EVT arrives during the wait; it gets folded into
-    # the buffer (this is consistent with how the firmware would behave
-    # — the EVT is genuinely part of the wire stream between OK and END).
-    list(r.feed("EVT: something"))
-    assert r.in_payload  # still waiting for HEALTH_END
+    # An unrelated EVT arriving BEFORE HEALTH_BEGIN is surfaced without
+    # dropping the pending tag wait; caller resets on timeout.
+    evts = list(r.feed("EVT: something"))
+    assert evts == [ReplyEvent(kind="evt", text="something")]
+    assert r.in_payload  # still waiting for HEALTH_BEGIN/END
     r.reset()
     assert not r.in_payload

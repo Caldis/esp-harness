@@ -21,7 +21,6 @@ import importlib
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 from esp_harness.exit_codes import GENERIC_ERROR, OK

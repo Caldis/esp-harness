@@ -1,0 +1,11 @@
+## esp-harness-nvs — versioned CAS NVS blob store for ESP-IDF
+version: "2.0.0"
+description: >-
+  Zero-LVGL versioned NVS blob persistence with magic/schema header, CRC32
+  integrity check, and optimistic generation compare-and-swap (CAS).
+url: https://github.com/Caldis/esp-harness/tree/master/components/esp-harness-nvs
+repository: https://github.com/Caldis/esp-harness.git
+license: MIT
+
+dependencies:
+  idf: ">=5.2"

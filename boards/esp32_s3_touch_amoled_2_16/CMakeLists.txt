@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "esp32_s3_touch_amoled_2_16.c" ${SRC_VER}
+    SRCS "esp32_s3_touch_amoled_2_16.c" "bsp_rtc.c" "bsp_pmu.c" ${SRC_VER}
     INCLUDE_DIRS "include" "include/bsp"
     PRIV_INCLUDE_DIRS "priv_include"
     # ESP-IDF v6.0 splits drivers into per-peripheral components. BSP's public

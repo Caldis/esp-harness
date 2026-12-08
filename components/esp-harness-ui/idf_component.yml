@@ -1,0 +1,11 @@
+## esp-harness-ui — LVGL 9 scene framework, overlays, and ?dump / ?stat / tap / swipe
+version: "2.0.0"
+description: >-
+  Board-agnostic LVGL 9 harness layer (scene framework, toast/progress
+  overlays, ?stat/?dump/scene/tap/swipe commands) built on esp-harness-console.
+url: https://github.com/Caldis/esp-harness/tree/master/components/esp-harness-ui
+repository: https://github.com/Caldis/esp-harness.git
+license: MIT
+
+dependencies:
+  idf: ">=5.2"

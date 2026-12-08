@@ -1,0 +1,11 @@
+## esp-harness-ota — dual-slot USB serial OTA receiver for ESP-IDF
+version: "2.0.0"
+description: >-
+  Zero-LVGL dual-slot USB OTA receiver built on esp-harness-console raw stream
+  handoff with incremental PSA SHA-256 verification and windowed flow control.
+url: https://github.com/Caldis/esp-harness/tree/master/components/esp-harness-ota
+repository: https://github.com/Caldis/esp-harness.git
+license: MIT
+
+dependencies:
+  idf: ">=5.2"

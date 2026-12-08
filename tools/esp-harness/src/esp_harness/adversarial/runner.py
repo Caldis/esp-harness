@@ -30,7 +30,6 @@ from typing import Callable, Optional
 from esp_harness.adversarial import (
     Finding,
     PersonaContext,
-    all_personas,
     get_persona,
 )
 from esp_harness.adversarial.aggregator import (

@@ -30,7 +30,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from esp_harness.exit_codes import CLI_MISUSE, GENERIC_ERROR, OK, PROJECT_NOT_FOUND
+from esp_harness.exit_codes import GENERIC_ERROR, OK, PROJECT_NOT_FOUND
 from esp_harness.output import Output
 
 
@@ -305,6 +305,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
         golden_dir = args.golden if args.golden else _default_golden_dir(binary)
 
     if args.sim_subcommand == "update-golden":
+        assert golden_dir is not None
         golden_dir.mkdir(parents=True, exist_ok=True)
         results: list[dict] = []
         for name, idx in indices:
@@ -324,6 +325,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
         return OK
 
     if args.sim_subcommand == "diff":
+        assert golden_dir is not None
         if not golden_dir.exists():
             output.failure(
                 exit_code=GENERIC_ERROR,
@@ -333,18 +335,18 @@ def run(args: argparse.Namespace, output: Output) -> int:
 
         with tempfile.TemporaryDirectory(prefix="esp_harness_sim_diff_") as td:
             tmp_dir = Path(td)
-            results: list[dict] = []
+            diff_results: list[dict] = []
             failed = []
             for name, idx in indices:
                 current = tmp_dir / f"{name}.bmp"
                 ok, err = _run_snapshot(binary, idx, current, args.ms)
                 if not ok:
-                    results.append({"scene": name, "ok": False, "error": err})
+                    diff_results.append({"scene": name, "ok": False, "error": err})
                     failed.append(name)
                     continue
                 golden = golden_dir / f"{name}.bmp"
                 if not golden.exists():
-                    results.append({"scene": name, "ok": False, "error": "no golden",
+                    diff_results.append({"scene": name, "ok": False, "error": "no golden",
                                     "current": str(current)})
                     failed.append(name)
                     continue
@@ -362,7 +364,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
                     "passed": passed,
                     "note": note,
                 }
-                results.append(entry)
+                diff_results.append(entry)
                 if not passed:
                     failed.append(name)
                 if args.save_diffs:
@@ -376,7 +378,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
 
         payload = {
             "golden_dir": str(golden_dir),
-            "scenes": results,
+            "scenes": diff_results,
             "threshold": args.threshold,
             "pixel_tol": args.pixel_tol,
             "failed": failed,
@@ -388,11 +390,12 @@ def run(args: argparse.Namespace, output: Output) -> int:
                 details=payload,
             )
             return GENERIC_ERROR
-        output.success(payload, human=f"all {len(results)} scenes within threshold")
+        output.success(payload, human=f"all {len(diff_results)} scenes within threshold")
         return OK
 
     if args.sim_subcommand == "record":
         # Allow scene by name or by numeric index.
+        scene_idx: int | None
         try:
             scene_idx = int(args.scene)
         except ValueError:

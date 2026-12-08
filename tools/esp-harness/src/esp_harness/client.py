@@ -46,11 +46,11 @@ from __future__ import annotations
 import queue
 import socket
 import threading
-import time
 from dataclasses import dataclass
 from typing import Callable, Iterator, Optional
 
 from esp_harness.core.parser import PayloadFollowsReader, ReplyEvent
+from esp_harness.core.serial_io import open_serial
 
 try:
     import serial  # type: ignore[import-untyped]
@@ -70,13 +70,21 @@ class TransportError(Exception):
 class _BaseTransport:
     """Minimal interface every transport must implement."""
 
-    def open(self) -> None: ...
-    def close(self) -> None: ...
-    def is_open(self) -> bool: ...
-    def write_line(self, line: str) -> None: ...
+    def open(self) -> None:
+        raise NotImplementedError
+
+    def close(self) -> None:
+        raise NotImplementedError
+
+    def is_open(self) -> bool:
+        raise NotImplementedError
+
+    def write_line(self, line: str) -> None:
+        raise NotImplementedError
+
     def read_chunk(self, timeout_s: float) -> bytes:
         """Return up to N bytes within timeout_s. Empty bytes on idle/EOF."""
-        ...
+        raise NotImplementedError
 
 
 class _SerialTransport(_BaseTransport):
@@ -113,30 +121,18 @@ class _SerialTransport(_BaseTransport):
     def open(self) -> None:
         if self._ser is not None:
             return
-        ser = serial.Serial()
-        ser.port = self.port_name
-        ser.baudrate = self.baud
-        ser.timeout = self.read_timeout
-        ser.write_timeout = self.write_timeout
-        if self.no_reset:
-            ser.dtr = False
-            ser.rts = False
         try:
-            ser.open()
+            self._ser = open_serial(
+                self.port_name,
+                baud=self.baud,
+                read_timeout=self.read_timeout,
+                write_timeout=self.write_timeout,
+                no_reset=self.no_reset,
+                settle_ms=self.settle_ms,
+                flush_input=True,
+            )
         except Exception as e:
             raise TransportError(f"serial open {self.port_name}: {e}") from e
-        if self.no_reset:
-            try:
-                ser.dtr = False
-                ser.rts = False
-            except Exception:
-                pass
-        time.sleep(self.settle_ms / 1000.0)
-        try:
-            ser.reset_input_buffer()
-        except Exception:
-            pass
-        self._ser = ser
 
     def close(self) -> None:
         if self._ser is not None:

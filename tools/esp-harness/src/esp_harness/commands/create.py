@@ -14,7 +14,7 @@ from pathlib import Path
 
 from esp_harness.core.config import HarnessConfig
 from esp_harness.core.modules import default_modules
-from esp_harness.exit_codes import GENERIC_ERROR, OK, PROJECT_NOT_FOUND
+from esp_harness.exit_codes import GENERIC_ERROR, OK
 from esp_harness.output import Output
 
 
@@ -92,18 +92,19 @@ MAIN_C = """\
 void app_main(void)
 {
     nvs_flash_init();
-    bsp_display_start();
-    bsp_display_lock(0);
+    lv_display_t *disp = bsp_display_start();
+    bsp_display_lock((uint32_t)-1);
 
-    lv_obj_t *scr = lv_scr_act();
+    harness_stat_bind_display(disp);
+    lv_obj_t *scr = lv_screen_active();
     scene_fw_init(scr);
     scene_fw_register(&scene_hello);
     scene_fw_show(0);
 
     bsp_display_unlock();
 
-    console_protocol_init();
     harness_default_register();
+    console_protocol_init();
 }
 """
 
@@ -143,6 +144,7 @@ CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 CONFIG_SPIRAM=y
 CONFIG_SPIRAM_MODE_OCT=y
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+CONFIG_LV_USE_SNAPSHOT=y
 CONFIG_LV_FONT_MONTSERRAT_14=y
 CONFIG_LV_FONT_MONTSERRAT_22=y
 CONFIG_LV_FONT_MONTSERRAT_28=y
@@ -256,7 +258,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
         try:
             from esp_harness.core import ports as ports_mod
             info, _ = ports_mod.detect_one_esp_port()
-            port = info.device if info else ""
+            port = info.port if info else ""
         except Exception:
             port = ""
 

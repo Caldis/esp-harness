@@ -1,10 +1,8 @@
 """Tests for esp-harness create."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
-import pytest
 
 from esp_harness.commands.create import run_create
 from esp_harness.core.config import load_config, CONFIG_FILENAME

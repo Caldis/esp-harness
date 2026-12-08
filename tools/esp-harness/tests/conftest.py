@@ -26,15 +26,23 @@ MONOREPO_ROOT = TOOLKIT_ROOT.parents[1]                # esp-harness/
 VENV_PY       = TOOLKIT_ROOT / ".venv" / "Scripts" / "python.exe"
 
 
+def _resolve_python() -> Path:
+    if VENV_PY.exists():
+        return VENV_PY
+    posix_venv = TOOLKIT_ROOT / ".venv" / "bin" / "python"
+    if posix_venv.exists():
+        return posix_venv
+    return Path(sys.executable)
+
+
 @pytest.fixture(scope="session")
 def esp_harness():
     """Return a callable that runs `esp-harness <args>` and returns
     (returncode, json_dict_or_None, stderr)."""
-    if not VENV_PY.exists():
-        pytest.skip(f"toolkit venv not present at {VENV_PY}; run install.ps1 first")
+    py_exe = _resolve_python()
 
     def run(*cli_args, timeout: float = 60.0) -> tuple[int, dict | None, str]:
-        cmd = [str(VENV_PY), "-m", "esp_harness", *cli_args, "--json"]
+        cmd = [str(py_exe), "-m", "esp_harness", *cli_args, "--json"]
         # The CLI emits UTF-8; pin the subprocess decode to match. On a
         # Windows locale (cp936 / gbk) the default `text=True` decode
         # crashes when the CLI prints Chinese device descriptions or

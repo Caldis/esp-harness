@@ -1,7 +1,7 @@
 """Console session helper — speaks the line-based protocol with the device.
 
 The device-side firmware (see
-`components/aurora-harness/src/console_protocol.c` for the implementation
+`components/esp-harness-console/src/console_protocol.c` for the implementation
 and `examples/aurora/main/harness/harness_commands.c` for a consumer)
 accepts newline-delimited commands and responds with `OK:`, `ERR:`, or
 `EVT:` prefixed lines. Multi-line binary
@@ -16,12 +16,9 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, field
-from typing import Callable, Iterator, Optional
+from typing import Any, Callable, Iterator, Optional
 
-try:
-    import serial  # type: ignore[import-untyped]
-except ImportError as e:
-    raise ImportError("pyserial is required. pip install pyserial") from e
+from esp_harness.core.serial_io import open_serial, wait_ready as _wait_ready
 
 
 _OK_RE  = re.compile(r"^OK:\s*(.*)$")
@@ -76,7 +73,7 @@ class ConsoleSession:
         self.write_timeout = write_timeout
         self.no_reset = no_reset
         self.settle_ms = settle_ms
-        self._ser: serial.Serial | None = None
+        self._ser: Any = None
         self._line_buf = ""
         # G-H3 — invoked with the ERR body every time an ``ERR:`` line
         # is seen during ``send()``. The agent-dashboard's pre-v0.2
@@ -89,30 +86,20 @@ class ConsoleSession:
         self.on_err = on_err
 
     def __enter__(self) -> "ConsoleSession":
-        ser = serial.Serial()
-        ser.port = self.port_name
-        ser.baudrate = self.baud
-        ser.timeout = self.read_timeout
-        ser.write_timeout = self.write_timeout
-        if self.no_reset:
-            ser.dtr = False
-            ser.rts = False
-        ser.open()
-        if self.no_reset:
-            try:
-                ser.dtr = False
-                ser.rts = False
-            except Exception:
-                pass
-        self._ser = ser
-        # give the device some idle time so any in-flight EVT lines flush
-        time.sleep(self.settle_ms / 1000.0)
-        # discard whatever was already buffered
-        try:
-            ser.reset_input_buffer()
-        except Exception:
-            pass
+        self._ser = open_serial(
+            self.port_name,
+            baud=self.baud,
+            read_timeout=self.read_timeout,
+            write_timeout=self.write_timeout,
+            no_reset=self.no_reset,
+            settle_ms=self.settle_ms,
+            flush_input=True,
+        )
         return self
+
+    def wait_ready(self, *, timeout: float = 10.0, poll_interval: float = 0.25) -> bool:
+        """Poll `?ping` until the device replies `OK: pong`."""
+        return _wait_ready(self, timeout=timeout, poll_interval=poll_interval)
 
     def __exit__(self, *_):
         if self._ser is not None:

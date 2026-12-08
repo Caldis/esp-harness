@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-import pytest
 
 from esp_harness.core.config import load_config, HarnessConfig, CONFIG_FILENAME
 

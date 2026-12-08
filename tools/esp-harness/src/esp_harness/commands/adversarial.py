@@ -22,8 +22,6 @@ Quick usage::
 
 from __future__ import annotations
 
-import argparse
-import json
 from pathlib import Path
 
 from esp_harness.adversarial import all_personas, get_persona
@@ -32,7 +30,7 @@ from esp_harness.adversarial.runner import (
     manual_dispatcher_factory,
     run_session,
 )
-from esp_harness.exit_codes import CLI_MISUSE, GENERIC_ERROR, OK
+from esp_harness.exit_codes import CLI_MISUSE, OK
 from esp_harness.output import Output
 
 

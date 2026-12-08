@@ -25,10 +25,8 @@ import time
 from esp_harness.core import ports as ports_mod
 from esp_harness.core.console_session import ConsoleSession
 from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
     DEVICE_BUSY,
     GENERIC_ERROR,
-    NO_DEVICE,
     OK,
 )
 from esp_harness.output import Output
@@ -105,27 +103,14 @@ def add_subparser(sub, add_common_flags) -> None:
 
 
 def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    if requested:
-        return requested, OK
-    chosen, candidates = ports_mod.detect_one_esp_port()
-    if chosen is not None:
-        return chosen.port, OK
-    if not candidates:
-        output.failure(exit_code=NO_DEVICE, error="No ESP32 port found.")
-        return None, NO_DEVICE
-    output.failure(
-        exit_code=AMBIGUOUS_DEVICE,
-        error=f"Ambiguous: {len(candidates)} candidates. Pass --port.",
-        details={"candidates": [c.to_dict() for c in candidates]},
-    )
-    return None, AMBIGUOUS_DEVICE
+    return ports_mod.resolve_port(requested, output=output)
 
 
 def _run_repl(session, output: Output) -> int:
     """Interactive command loop. Read lines from stdin, send each, pretty-
     print reply. Quit on EOF / `/quit`."""
     print("esp-harness console REPL — type /help for slash commands, /quit to exit")
-    state = {"payload": None, "raw": False, "timeout": 5.0}
+    state: dict[str, object] = {"payload": None, "raw": False, "timeout": 5.0}
     while True:
         try:
             line = input("> ")

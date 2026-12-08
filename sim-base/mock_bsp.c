@@ -7,6 +7,16 @@
 
 static int s_brightness = 100;
 
+bool bsp_display_lock(uint32_t timeout_ms)
+{
+    (void)timeout_ms;
+    return true;
+}
+
+void bsp_display_unlock(void)
+{
+}
+
 void bsp_display_brightness_set(int pct)
 {
     if (pct < 0)   pct = 0;

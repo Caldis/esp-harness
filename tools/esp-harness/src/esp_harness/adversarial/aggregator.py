@@ -20,7 +20,7 @@ handles dispatch + persistence.
 from __future__ import annotations
 
 from dataclasses import asdict
-from typing import Callable, Optional
+from typing import Callable
 
 from esp_harness.adversarial import Finding
 

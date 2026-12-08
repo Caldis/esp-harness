@@ -329,6 +329,9 @@ def run(args: argparse.Namespace, output: Output) -> int:
     # --baseline: persist this run as the PROJECT's baseline.
     if args.baseline:
         baseline_path = _resolve_baseline_path(args)
+        if baseline_path is None:
+            output.failure(exit_code=GENERIC_ERROR, error="cannot resolve baseline path; pass --baseline-path")
+            return GENERIC_ERROR
         try:
             baseline_path.parent.mkdir(parents=True, exist_ok=True)
             baseline_path.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
@@ -341,7 +344,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
     # --compare: diff against the project's baseline.
     if args.compare:
         baseline_path = _resolve_baseline_path(args)
-        if not baseline_path.exists():
+        if baseline_path is None or not baseline_path.exists():
             output.failure(
                 exit_code=GENERIC_ERROR,
                 error=(
@@ -377,9 +380,11 @@ def run(args: argparse.Namespace, output: Output) -> int:
             )
             return GENERIC_ERROR
 
+    stat_obj = snapshot.get("stat")
+    stat_dict = stat_obj if isinstance(stat_obj, dict) else {}
     output.success(snapshot, human=(
         f"bench snapshot · {elapsed_ms} ms · "
-        f"fps={snapshot['stat'].get('fps')} "  # type: ignore[union-attr]
-        f"heap={snapshot['stat'].get('heap_free')}"
+        f"fps={stat_dict.get('fps')} "
+        f"heap={stat_dict.get('heap_free')}"
     ))
     return OK

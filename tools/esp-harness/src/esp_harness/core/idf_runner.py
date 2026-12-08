@@ -1,37 +1,184 @@
-"""Invoke ESP-IDF tooling from a clean subprocess.
+"""Invoke ESP-IDF tooling from a clean subprocess (Windows EIM + POSIX SDK).
 
-ESP-IDF lives in an isolated Python venv installed by EIM. The venv's Scripts
-dir is NOT on the global PATH. To call `idf.py` we:
+Windows:
+    Activates the EIM-generated PowerShell profile once per process, caches
+    the resulting env vars, strips `MSYSTEM` (so Git Bash / MSYS never causes
+    `idf.py` to silently exit 0 without building), and forces UTF-8 I/O.
 
-1. Once per process, spawn `powershell` and dot-source the EIM-generated
-   profile (which sets IDF_PATH, IDF_TOOLS_PATH, PATH, etc.), then dump the
-   resulting environment as `KEY=value` lines. Cache it.
-2. For each `idf.py` invocation, build a Popen env dict from os.environ plus
-   the cached IDF env, and exec the venv's python directly against
-   `<IDF_PATH>/tools/idf.py`. We bypass the PowerShell function `idf.py`
-   alias because subprocess can't call PS functions.
+POSIX (Linux / macOS / WSL):
+    Discovers an already-installed ESP-IDF SDK (`IDF_PATH`, `PATH` `idf.py`,
+    `~/.espressif/idf-env.json`, or `~/esp/esp-idf`), activates `export.sh`
+    in a clean bash subshell, and caches the resulting environment.
 
-This module is environment-discovery + a single `run_idf(...)` helper.
-Commands compose on top.
+This module never downloads or installs toolchains automatically.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Iterable
+from typing import Callable, Iterable
 
-# Default EIM-generated profile (matches v6.0.1 install). If a future version
-# changes the path, expose ESP_HARNESS_EIM_PROFILE env var to override.
+# Default EIM-generated profile on Windows. Override with ESP_HARNESS_EIM_PROFILE.
 DEFAULT_EIM_PROFILE = Path(r"C:\Espressif\tools\Microsoft.v6.0.1.PowerShell_profile.ps1")
 
 _cached_env: dict[str, str] | None = None
+_posix_runner: "PosixIdfRunner | None" = None
 
 
 class EnvError(RuntimeError):
     """Raised when the ESP-IDF environment cannot be established."""
+
+
+class PosixIdfRunner:
+    """Activate an already-installed POSIX ESP-IDF SDK via export.sh."""
+
+    def __init__(
+        self,
+        environ: dict[str, str] | None = None,
+        home: Path | str | None = None,
+    ) -> None:
+        self.environ = dict(os.environ if environ is None else environ)
+        self.home = Path.home() if home is None else Path(home)
+        self._cached_env: dict[str, str] | None = None
+
+    def _sdk(self) -> Path:
+        explicit = self.environ.get("IDF_PATH")
+        if explicit:
+            sdk = Path(explicit).expanduser()
+            if not (sdk / "tools" / "idf.py").is_file():
+                raise EnvError("IDF_PATH has no tools/idf.py; no SDK selected")
+            return sdk.resolve()
+
+        on_path = shutil.which("idf.py", path=self.environ.get("PATH", ""))
+        if on_path:
+            sdk = Path(on_path).resolve().parent.parent
+            if (sdk / "export.sh").is_file():
+                return sdk
+
+        tools = Path(self.environ.get("IDF_TOOLS_PATH", str(self.home / ".espressif")))
+        registry = tools / "idf-env.json"
+        candidates: list[Path] = []
+        if registry.is_file():
+            try:
+                doc = json.loads(registry.read_text(encoding="utf-8"))
+                candidates = [
+                    Path(row["path"]).expanduser()
+                    for row in doc.get("idfInstalled", {}).values()
+                    if isinstance(row, dict) and isinstance(row.get("path"), str)
+                ]
+            except (ValueError, OSError) as err:
+                raise EnvError(f"Cannot read installed IDF registry: {err}") from err
+
+        candidates = list(
+            dict.fromkeys(p.resolve() for p in candidates if (p / "tools" / "idf.py").is_file())
+        )
+        if not candidates:
+            default = self.home / "esp" / "esp-idf"
+            if (default / "tools" / "idf.py").is_file():
+                candidates = [default]
+        if len(candidates) != 1:
+            raise EnvError(
+                "No unique installed ESP-IDF SDK; set IDF_PATH (nothing installed automatically)"
+            )
+        return candidates[0]
+
+    def _python_env(self, sdk: Path) -> Path:
+        explicit = self.environ.get("IDF_PYTHON_ENV_PATH")
+        if explicit:
+            selected = Path(explicit).expanduser()
+        else:
+            version_file = sdk / "tools" / "cmake" / "version.cmake"
+            text = version_file.read_text(encoding="utf-8") if version_file.is_file() else ""
+            parts = [
+                re.search(r"IDF_VERSION_" + field + r"\s+(\d+)", text)
+                for field in ("MAJOR", "MINOR")
+            ]
+            if not all(parts):
+                raise EnvError("Cannot determine SDK major/minor; set IDF_PYTHON_ENV_PATH")
+            version = ".".join(part.group(1) for part in parts if part is not None)
+            tools = Path(self.environ.get("IDF_TOOLS_PATH", str(self.home / ".espressif")))
+            candidates = [
+                p
+                for p in (tools / "python_env").glob(f"idf{version}_py*_env")
+                if (p / "bin" / "python").is_file()
+            ]
+            if len(candidates) != 1:
+                raise EnvError(
+                    "No unique existing IDF Python environment; set IDF_PYTHON_ENV_PATH"
+                )
+            selected = candidates[0]
+        if not (selected / "bin" / "python").is_file():
+            raise EnvError("IDF Python environment has no bin/python")
+        return selected
+
+    def _environment(self) -> dict[str, str]:
+        if self._cached_env is not None:
+            return self._cached_env
+        sdk = self._sdk()
+        venv = self._python_env(sdk)
+        if not (sdk / "export.sh").is_file():
+            raise EnvError("Installed SDK has no export.sh")
+
+        env = dict(
+            self.environ,
+            IDF_PATH=str(sdk),
+            IDF_PYTHON_ENV_PATH=str(venv),
+            PYTHONUTF8="1",
+            PYTHONIOENCODING="utf-8",
+        )
+        env.pop("MSYSTEM", None)
+        env["PATH"] = str(venv / "bin") + os.pathsep + env.get("PATH", "")
+
+        script = (
+            'set -e\n'
+            'source "$1/export.sh" >/dev/null\n'
+            '"$2" -c \'import json,os; print(json.dumps(dict(os.environ)))\''
+        )
+        try:
+            done = subprocess.run(
+                ["bash", "-c", script, "idf-activate", str(sdk), str(venv / "bin" / "python")],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                timeout=30,
+            )
+            if done.returncode:
+                raise EnvError(f"IDF activation failed ({done.returncode}): {done.stderr[-2000:]}")
+            active = json.loads(done.stdout)
+        except (OSError, subprocess.TimeoutExpired, ValueError) as err:
+            raise EnvError(f"Cannot activate installed IDF: {err}") from err
+
+        if not isinstance(active, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in active.items()
+        ):
+            raise EnvError("IDF activation returned invalid environment")
+        if active.get("IDF_PATH") != str(sdk) or active.get("IDF_PYTHON_ENV_PATH") != str(venv):
+            raise EnvError("IDF activation changed the selected SDK or Python environment")
+        active.pop("MSYSTEM", None)
+        active.setdefault("PYTHONUTF8", "1")
+        active.setdefault("PYTHONIOENCODING", "utf-8")
+        self._cached_env = active
+        return active
+
+    def get_python_exe(self) -> Path:
+        return Path(self._environment()["IDF_PYTHON_ENV_PATH"]) / "bin" / "python"
+
+    def get_idf_py(self) -> Path:
+        return Path(self._environment()["IDF_PATH"]) / "tools" / "idf.py"
+
+    def get_idf_version(self) -> str:
+        return self._environment().get("ESP_IDF_VERSION", "?")
+
+    def build_subprocess_env(self) -> dict[str, str]:
+        return dict(self._environment())
 
 
 def _find_eim_profile() -> Path:
@@ -43,10 +190,9 @@ def _find_eim_profile() -> Path:
         return p
     if DEFAULT_EIM_PROFILE.exists():
         return DEFAULT_EIM_PROFILE
-    # try to discover any EIM profile under C:\Espressif\tools\
-    candidates = sorted(Path(r"C:\Espressif\tools").glob("Microsoft.v*.PowerShell_profile.ps1"))
+    candidates = sorted(Path(r"C:\Espressif\tools").glob("Microsoft.v*.PowerShell_profile.ps1"))  # harness: allow-hardcode
     if candidates:
-        return candidates[-1]  # latest version
+        return candidates[-1]
     raise EnvError(
         "No EIM profile found. Looked at "
         f"{DEFAULT_EIM_PROFILE} and C:\\Espressif\\tools\\Microsoft.v*.PowerShell_profile.ps1. "
@@ -54,8 +200,7 @@ def _find_eim_profile() -> Path:
     )
 
 
-def _get_idf_env() -> dict[str, str]:
-    """Lazily activate EIM env in a subprocess, capture & cache resulting env vars."""
+def _get_windows_idf_env() -> dict[str, str]:
     global _cached_env
     if _cached_env is not None:
         return _cached_env
@@ -91,10 +236,9 @@ def _get_idf_env() -> dict[str, str]:
             if k:
                 env[k] = v
 
-    # sanity check
     if "IDF_PATH" not in env or "IDF_PYTHON_ENV_PATH" not in env:
         raise EnvError(
-            f"EIM activation didn't yield IDF_PATH/IDF_PYTHON_ENV_PATH. "
+            "EIM activation didn't yield IDF_PATH/IDF_PYTHON_ENV_PATH. "
             f"Got keys: {sorted(env.keys())[:20]}…"
         )
 
@@ -102,28 +246,51 @@ def _get_idf_env() -> dict[str, str]:
     return env
 
 
+def _get_posix_runner() -> PosixIdfRunner:
+    global _posix_runner
+    if _posix_runner is None:
+        _posix_runner = PosixIdfRunner()
+    return _posix_runner
+
+
+def _get_idf_env() -> dict[str, str]:
+    if sys.platform == "win32":
+        return _get_windows_idf_env()
+    return _get_posix_runner().build_subprocess_env()
+
+
 def get_python_exe() -> Path:
-    """Path to the ESP-IDF venv's python.exe."""
-    env = _get_idf_env()
-    venv = Path(env["IDF_PYTHON_ENV_PATH"])
-    return venv / "Scripts" / "python.exe"
+    """Path to the ESP-IDF venv's python executable."""
+    if sys.platform != "win32":
+        return _get_posix_runner().get_python_exe()
+    env = _get_windows_idf_env()
+    return Path(env["IDF_PYTHON_ENV_PATH"]) / "Scripts" / "python.exe"
 
 
 def get_idf_py() -> Path:
     """Path to <IDF_PATH>/tools/idf.py."""
-    env = _get_idf_env()
+    if sys.platform != "win32":
+        return _get_posix_runner().get_idf_py()
+    env = _get_windows_idf_env()
     return Path(env["IDF_PATH"]) / "tools" / "idf.py"
 
 
 def get_idf_version() -> str:
-    """Reported by EIM profile (e.g. '6.0')."""
+    """Reported by IDF activation (e.g. '5.5' or '6.0')."""
     return _get_idf_env().get("ESP_IDF_VERSION", "?")
 
 
 def build_subprocess_env() -> dict[str, str]:
-    """Merge current os.environ with IDF env (IDF wins where keys collide)."""
+    """Merge current os.environ with IDF env, stripping MSYSTEM and forcing UTF-8."""
     merged = os.environ.copy()
     merged.update(_get_idf_env())
+    # idf.py silently exits 0 without compiling when MSYSTEM is present
+    # (common under Git Bash / MSYS2 terminals on Windows).
+    for key in list(merged.keys()):
+        if key.upper() == "MSYSTEM":
+            merged.pop(key, None)
+    merged["PYTHONUTF8"] = "1"
+    merged["PYTHONIOENCODING"] = "utf-8"
     return merged
 
 
@@ -135,18 +302,14 @@ def run_idf(
     timeout: float | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> subprocess.CompletedProcess[str]:
-    """Run `idf.py <args>` in `project_dir`. Returns CompletedProcess (text mode).
-
-    `capture=True` collects stdout/stderr into the result; `capture=False`
-    streams to the parent's stdout/stderr (useful for live builds).
-    """
+    """Run `idf.py <args>` in `project_dir`. Returns CompletedProcess (text mode)."""
     python_exe = get_python_exe()
     idf_py = get_idf_py()
     env = build_subprocess_env()
     if extra_env:
         env.update(extra_env)
 
-    cmd = [str(python_exe), str(idf_py), *list(args)]
+    cmd = [str(python_exe), str(idf_py), *[str(a) for a in args]]
     return subprocess.run(
         cmd,
         cwd=str(project_dir),
@@ -164,7 +327,7 @@ def run_idf_streaming(
     args: Iterable[str],
     *,
     project_dir: Path,
-    on_line=None,  # callable(str) -> None
+    on_line: Callable[[str], None] | None = None,
     timeout: float | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> tuple[int, list[str]]:
@@ -175,7 +338,7 @@ def run_idf_streaming(
     if extra_env:
         env.update(extra_env)
 
-    cmd = [str(python_exe), str(idf_py), *list(args)]
+    cmd = [str(python_exe), str(idf_py), *[str(a) for a in args]]
     proc = subprocess.Popen(
         cmd,
         cwd=str(project_dir),

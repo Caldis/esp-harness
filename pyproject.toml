@@ -1,0 +1,11 @@
+# Repository-level pytest / ruff config so running `pytest` at repo root
+# never crawls into examples/*/managed_components/lvgl__lvgl/tests/.
+[tool.pytest.ini_options]
+testpaths = ["tools/esp-harness/tests"]
+norecursedirs = [
+    "managed_components",
+    "build",
+    ".venv",
+    ".git",
+    "examples",
+]

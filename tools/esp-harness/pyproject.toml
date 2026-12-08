@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp-harness"
-version = "1.7.5"
-description = "AI-driven dev-loop CLI for ESP-IDF + LVGL projects (build / flash / monitor / sim / manifest)"
+version = "2.0.0"
+description = "AI-driven dev-loop CLI and reusable runtime for ESP-IDF projects"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Caldis" }]
@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.0"]
+test = ["pytest>=8.0", "ruff>=0.6.0", "mypy>=1.11"]
 
 [project.urls]
 Homepage   = "https://github.com/Caldis/esp-harness"
@@ -46,3 +46,19 @@ esp_harness = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py310"
+line-length = 120
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W"]
+ignore = ["E501"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = false
+check_untyped_defs = false
+files = ["src/esp_harness"]

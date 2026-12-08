@@ -1,17 +1,22 @@
 /*
  * progress.c — long-running task overlay. See progress.h.
+ *
+ * Thread safety: lv_async_call mutates the LVGL 9 global timer list and MUST
+ * hold the recursive display lock. Both entry points acquire bsp_display_lock
+ * internally so callers from any FreeRTOS task are safe.
  */
 
 #include "harness/progress.h"
+#include "harness/bsp_iface.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 #include "lvgl.h"
 
-#define BAR_W   300
-#define BAR_H   8
-#define BG_PAD  18
+#define BAR_W    300
+#define BAR_H    8
+#define BG_PAD   18
 #define TEXT_MAX 96
 
 typedef struct {
@@ -25,9 +30,10 @@ static lv_obj_t *s_bar   = NULL;
 
 static void ensure_widgets(void)
 {
-    if (s_panel) return;
+    if (s_panel) {
+        return;
+    }
 
-    /* Background panel — translucent black, sits above any scene. */
     s_panel = lv_obj_create(lv_layer_top());
     lv_obj_remove_style_all(s_panel);
     lv_obj_set_size(s_panel, BAR_W + 2 * BG_PAD, 70);
@@ -42,14 +48,12 @@ static void ensure_widgets(void)
     lv_obj_clear_flag(s_panel, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_align(s_panel, LV_ALIGN_BOTTOM_MID, 0, -40);
 
-    /* Label */
     s_label = lv_label_create(s_panel);
     lv_obj_set_style_text_font(s_label, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(s_label, lv_color_white(), 0);
     lv_obj_align(s_label, LV_ALIGN_TOP_LEFT, 0, 0);
     lv_label_set_text(s_label, "");
 
-    /* Bar */
     s_bar = lv_bar_create(s_panel);
     lv_obj_set_size(s_bar, BAR_W, BAR_H);
     lv_obj_align(s_bar, LV_ALIGN_BOTTOM_LEFT, 0, 0);
@@ -76,12 +80,18 @@ static void purge(void)
 static void show_async(void *arg)
 {
     progress_req_t *req = (progress_req_t *)arg;
-    if (!req) return;
+    if (!req) {
+        return;
+    }
     ensure_widgets();
     lv_label_set_text(s_label, req->text);
     int p = req->percent;
-    if (p < 0)   p = 0;
-    if (p > 100) p = 100;
+    if (p < 0) {
+        p = 0;
+    }
+    if (p > 100) {
+        p = 100;
+    }
     lv_bar_set_value(s_bar, p, LV_ANIM_OFF);
     free(req);
 }
@@ -95,7 +105,9 @@ static void dismiss_async(void *arg)
 void harness_progress_show(const char *text, int percent)
 {
     progress_req_t *req = (progress_req_t *)malloc(sizeof(*req));
-    if (!req) return;
+    if (!req) {
+        return;
+    }
     if (text) {
         strncpy(req->text, text, sizeof(req->text) - 1);
         req->text[sizeof(req->text) - 1] = '\0';
@@ -103,10 +115,19 @@ void harness_progress_show(const char *text, int percent)
         req->text[0] = '\0';
     }
     req->percent = percent;
-    lv_async_call(show_async, req);
+
+    if (bsp_display_lock((uint32_t)-1)) {
+        lv_async_call(show_async, req);
+        bsp_display_unlock();
+    } else {
+        free(req);
+    }
 }
 
 void harness_progress_dismiss(void)
 {
-    lv_async_call(dismiss_async, NULL);
+    if (bsp_display_lock((uint32_t)-1)) {
+        lv_async_call(dismiss_async, NULL);
+        bsp_display_unlock();
+    }
 }

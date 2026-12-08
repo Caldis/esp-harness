@@ -28,6 +28,72 @@ class CaptureResult:
     timed_out: bool  # True if we hit the timeout before matching anything
 
 
+def open_serial(
+    port: str,
+    *,
+    baud: int = 115200,
+    read_timeout: float = 0.1,
+    write_timeout: float = 1.0,
+    no_reset: bool = True,
+    settle_ms: int = 0,
+    flush_input: bool = False,
+) -> "serial.Serial":
+    """Open a serial port with canonical ESP32-S3 no-reset DTR/RTS handling.
+
+    Constructing Serial() with port=None lets us deassert DTR/RTS *before*
+    open(), preventing USB-Serial/JTAG from rebooting the chip on connect.
+    """
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = baud
+    ser.timeout = read_timeout
+    ser.write_timeout = write_timeout
+    if no_reset:
+        ser.dtr = False
+        ser.rts = False
+    ser.open()
+    if no_reset:
+        try:
+            ser.dtr = False
+            ser.rts = False
+        except Exception:
+            pass
+    if settle_ms > 0:
+        time.sleep(settle_ms / 1000.0)
+    if flush_input:
+        try:
+            ser.reset_input_buffer()
+        except Exception:
+            pass
+    return ser
+
+
+def wait_ready(
+    session,
+    *,
+    timeout: float = 10.0,
+    poll_interval: float = 0.25,
+) -> bool:
+    """Poll `?ping` on an open ConsoleSession until `OK: pong` arrives.
+
+    Replaces blind post-reboot `time.sleep()` waits and absorbs boot ROM /
+    ESP_LOG lines that precede the first console reply.
+    """
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        remaining = max(0.2, min(1.5, deadline - time.monotonic()))
+        try:
+            resp = session.send("?ping", timeout=remaining)
+            if resp.ok and "pong" in resp.text:
+                return True
+        except Exception:
+            pass
+        sleep_s = min(poll_interval, max(0.0, deadline - time.monotonic()))
+        if sleep_s > 0:
+            time.sleep(sleep_s)
+    return False
+
+
 def capture(
     port: str,
     *,
@@ -60,38 +126,19 @@ def capture(
 
     deadline = time.monotonic() + seconds
 
-    try:
-        # We construct the Serial object without opening it so we can set
-        # DTR/RTS to False FIRST. If we let pyserial open with default DTR
-        # asserted, the ESP32-S3's native USB-Serial/JTAG interprets the DTR
-        # transition as a reset trigger and the device reboots — destroying
-        # our state across consecutive monitor sessions.
-        ser = serial.Serial()
-        ser.port = port
-        ser.baudrate = baud
-        ser.timeout = poll_interval
-        ser.write_timeout = 0.5
-        if no_reset:
-            ser.dtr = False
-            ser.rts = False
-        ser.open()
-        # Belt-and-suspenders: some Windows drivers ignore the pre-open
-        # setting and re-assert on open. Force them off again.
-        if no_reset:
-            try:
-                ser.dtr = False
-                ser.rts = False
-            except Exception:
-                pass
-    except Exception:
-        raise
+    ser = open_serial(
+        port,
+        baud=baud,
+        read_timeout=poll_interval,
+        write_timeout=0.5,
+        no_reset=no_reset,
+    )
 
     accumulated = ""
     lines: list[str] = []
     line_buf = ""
     matched: str | None = None
     timed_out = False
-    injected = False
 
     start = time.monotonic()
     next_inject_at = (start + inject_delay_ms / 1000.0) if inject_bytes else None
@@ -109,7 +156,6 @@ def capture(
                 except Exception:
                     pass
                 injections_remaining -= 1
-                injected = True
                 if injections_remaining > 0:
                     next_inject_at = time.monotonic() + inject_repeat_interval_ms / 1000.0
                 else:

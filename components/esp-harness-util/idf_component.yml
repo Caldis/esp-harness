@@ -1,0 +1,11 @@
+## esp-harness-util — zero-LVGL, zero-malloc C utilities for ESP-IDF
+version: "2.0.0"
+description: >-
+  Host-portable zero-allocation C utilities (tiny_json single-pass JSON reader)
+  shared across esp-harness consumers.
+url: https://github.com/Caldis/esp-harness/tree/master/components/esp-harness-util
+repository: https://github.com/Caldis/esp-harness.git
+license: MIT
+
+dependencies:
+  idf: ">=5.2"

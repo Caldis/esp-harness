@@ -7,20 +7,53 @@ from __future__ import annotations
 
 import argparse
 import time
+from pathlib import Path
 
 from esp_harness.core.config import load_config
+from esp_harness.core.ports import resolve_port
 from esp_harness.exit_codes import CYCLE_FAILED, OK, PROJECT_NOT_FOUND
 from esp_harness.output import Output
 
 
+class _SilentOutput(Output):
+    """Sub-step sink used in --json mode so child commands never leak text to stdout."""
+
+    def __init__(self, *, verbose: bool = False) -> None:
+        super().__init__(json_mode=False, verbose=verbose)
+        self.last_error: str | None = None
+
+    def info(self, msg: str) -> None:
+        pass
+
+    def warn(self, msg: str) -> None:
+        pass
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    def success(self, payload, *, human=None) -> None:
+        pass
+
+    def failure(self, *, exit_code: int, error: str, details=None, human=None) -> None:
+        self.last_error = error
+
+
 def add_subparser(sub, add_common_flags) -> None:
-    p = sub.add_parser("cycle", help="Run the full build-flash-verify loop.",
-                       description="Execute each step in harness.json agent.cycle sequentially.")
+    p = sub.add_parser(
+        "cycle",
+        help="Run the full build-flash-verify loop.",
+        description="Execute each step in harness.json agent.cycle sequentially.",
+    )
+    p.add_argument("--project", type=Path, default=None, help="Project directory (default: walk up for harness.json)")
+    p.add_argument("--port", default=None, help="Override serial port (default: hardware.local.json / harness.json / auto)")
+    p.add_argument("--size", type=int, default=None, help="Verify capture width (default: harness.json screen_size)")
+    p.add_argument("--baud", type=int, default=460800, help="Flash baud rate (default: 460800)")
     add_common_flags(p)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
-    cfg = load_config()
+    start_dir = Path(args.project).resolve() if getattr(args, "project", None) else None
+    cfg = load_config(start_dir)
     if cfg is None:
         output.failure(exit_code=PROJECT_NOT_FOUND, error="No harness.json found.")
         return PROJECT_NOT_FOUND
@@ -30,69 +63,114 @@ def run(args: argparse.Namespace, output: Output) -> int:
         output.failure(exit_code=CYCLE_FAILED, error="agent.cycle is empty in harness.json")
         return CYCLE_FAILED
 
+    port_override = getattr(args, "port", None)
+    resolved_port = port_override
+    if any(s in ("flash", "verify") for s in steps):
+        resolved_port, pcode = resolve_port(
+            port_override,
+            config_port=cfg.port or None,
+            board=cfg.board or None,
+            project_dir=cfg.config_path,
+            output=output,
+        )
+        if resolved_port is None:
+            return pcode
+
+    size = getattr(args, "size", None) or cfg.screen_size or 480
+    baud = getattr(args, "baud", 460800)
+
     results = []
     for step_name in steps:
         t0 = time.monotonic()
-        code = _run_step(step_name, cfg, args)
+        sub_out: Output = (
+            _SilentOutput(verbose=getattr(args, "verbose", False))
+            if output.json_mode
+            else Output(json_mode=False, verbose=getattr(args, "verbose", False))
+        )
+        code = _run_step(
+            step_name,
+            cfg,
+            args,
+            sub_out=sub_out,
+            port=resolved_port,
+            size=size,
+            baud=baud,
+            quiet=output.json_mode,
+        )
         elapsed = int((time.monotonic() - t0) * 1000)
         status = "ok" if code == OK else "fail"
-        results.append({"step": step_name, "status": status, "elapsed_ms": elapsed, "exit_code": code})
-
-        if output.json_mode:
-            import json
-            print(json.dumps(results[-1], ensure_ascii=False), flush=True)
+        entry: dict[str, object] = {
+            "step": step_name,
+            "status": status,
+            "elapsed_ms": elapsed,
+            "exit_code": code,
+        }
+        if isinstance(sub_out, _SilentOutput) and sub_out.last_error:
+            entry["error"] = sub_out.last_error
+        results.append(entry)
 
         if code != OK:
             output.failure(
                 exit_code=code,
                 error=f"Cycle failed at step '{step_name}'",
-                details={"steps": results},
+                details={"steps": results, "port": resolved_port},
             )
             return code
 
-    output.success({"steps": results}, human="Cycle complete: " + " → ".join(s["step"] for s in results))
+    output.success(
+        {"steps": results, "port": resolved_port, "size": size},
+        human="Cycle complete: " + " -> ".join(str(s["step"]) for s in results),
+    )
     return OK
 
 
-def _run_step(name: str, cfg, args) -> int:
+def _run_step(
+    name: str,
+    cfg,
+    args,
+    *,
+    sub_out: Output,
+    port: str | None,
+    size: int,
+    baud: int,
+    quiet: bool,
+) -> int:
     """Dispatch a single cycle step by name."""
-    fake_output = Output(json_mode=False, verbose=getattr(args, "verbose", False))
-
     if name == "build":
         from esp_harness.commands import build as cmd_build
-        import types
-        ba = types.SimpleNamespace(
-            project=str(cfg.config_path), json=False, verbose=False,
-            quiet=False,
+        ba = argparse.Namespace(
+            project=str(cfg.config_path),
+            json=False,
+            verbose=getattr(args, "verbose", False),
+            quiet=quiet,
         )
-        return cmd_build.run(ba, fake_output)
+        return cmd_build.run(ba, sub_out)
 
     if name == "flash":
         from esp_harness.commands import flash as cmd_flash
-        import types
-        fa = types.SimpleNamespace(
-            project=str(cfg.config_path), port=cfg.port, baud=460800,
-            json=False, verbose=False, quiet=False,
+        fa = argparse.Namespace(
+            project=str(cfg.config_path),
+            port=port,
+            baud=baud,
+            json=False,
+            verbose=getattr(args, "verbose", False),
+            quiet=quiet,
         )
-        return cmd_flash.run(fa, fake_output)
+        return cmd_flash.run(fa, sub_out)
 
     if name == "verify":
         from esp_harness.commands import verify as cmd_verify
-        import types
-        # Capture-only. `cycle` runs after every flash, and a golden diff
-        # here would fail on every run for legitimate reasons (the clock
-        # advanced, the agent count changed) — a check that cries wolf on
-        # every build gets switched off, and then it protects nothing.
-        # The post-flash question is "did the device come back and render",
-        # which a successful capture answers. Golden diffing is an explicit
-        # step: `esp-harness verify` on its own, with --update-golden when
-        # the change was intended.
-        va = types.SimpleNamespace(
-            port=cfg.port, out=".harness/latest.png",
-            golden=None, update_golden=False, no_golden=True,
-            tolerance=1.5, size=466,
-            json=False, verbose=False,
+        va = argparse.Namespace(
+            port=port,
+            out=str(cfg.config_path / ".harness" / "latest.png"),
+            golden=None,
+            update_golden=False,
+            no_golden=True,
+            tolerance=1.5,
+            size=size,
+            json=False,
+            verbose=getattr(args, "verbose", False),
         )
-        return cmd_verify.run(va, fake_output)
+        return cmd_verify.run(va, sub_out)
 
     return CYCLE_FAILED

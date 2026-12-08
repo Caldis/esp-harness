@@ -27,10 +27,8 @@ from esp_harness.core import console_session
 from esp_harness.core import ports as ports_mod
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
     DEVICE_BUSY,
     GENERIC_ERROR,
-    NO_DEVICE,
     OK,
 )
 from esp_harness.output import Output
@@ -101,20 +99,7 @@ def _rgb565_to_rgb888(data: bytes, w: int, h: int) -> bytes:
 
 
 def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    if requested:
-        return requested, OK
-    chosen, candidates = ports_mod.detect_one_esp_port()
-    if chosen is not None:
-        return chosen.port, OK
-    if not candidates:
-        output.failure(exit_code=NO_DEVICE, error="No ESP32 port found.")
-        return None, NO_DEVICE
-    output.failure(
-        exit_code=AMBIGUOUS_DEVICE,
-        error=f"Ambiguous: {len(candidates)} candidates. Pass --port.",
-        details={"candidates": [c.to_dict() for c in candidates]},
-    )
-    return None, AMBIGUOUS_DEVICE
+    return ports_mod.resolve_port(requested, output=output)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:

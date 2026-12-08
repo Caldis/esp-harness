@@ -11,11 +11,9 @@ from esp_harness.core import idf_runner
 from esp_harness.core import ports as ports_mod
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
     DEVICE_BUSY,
     FLASH_FAILED,
     GENERIC_ERROR,
-    NO_DEVICE,
     OK,
     PROJECT_NOT_FOUND,
 )
@@ -41,24 +39,7 @@ def add_subparser(sub, add_common_flags) -> None:
 
 def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
     """Return (port_or_None, exit_code). If port is None, exit_code is non-zero."""
-    if requested:
-        return requested, OK
-    chosen, candidates = ports_mod.detect_one_esp_port()
-    if chosen is not None:
-        output.debug(f"auto-detected port {chosen.port} ({chosen.chip_guess})")
-        return chosen.port, OK
-    if not candidates:
-        output.failure(
-            exit_code=NO_DEVICE,
-            error="No ESP32 port found. Plug in the board or pass --port.",
-        )
-        return None, NO_DEVICE
-    output.failure(
-        exit_code=AMBIGUOUS_DEVICE,
-        error=f"Ambiguous: {len(candidates)} ESP32 candidates. Pass --port.",
-        details={"candidates": [c.to_dict() for c in candidates]},
-    )
-    return None, AMBIGUOUS_DEVICE
+    return ports_mod.resolve_port(requested, output=output)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:

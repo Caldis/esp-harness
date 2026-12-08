@@ -1,42 +1,36 @@
 /*
  * screenshot.c — `?dump` console command implementation.
  *
- * See harness/screenshot.h for the user-facing contract. Implementation
- * notes — read carefully if you're modifying:
+ * Threading:
+ *   - All LVGL calls on the console task (screen size query, persistent
+ *     draw buffer creation, lv_async_call) hold bsp_display_lock(-1).
+ *   - The lock is released BEFORE waiting on s_dump_done_sem so the LVGL
+ *     task can acquire the lock and execute do_snapshot_async().
  *
- *   - The screen-sized PSRAM draw buffer is allocated ONCE (lazy on
- *     first call) and reused. Allocating per-dump from the default heap
- *     wedged the device on the first iteration; pinning to PSRAM with a
- *     low-water-mark check fixed it.
- *   - The snapshot itself runs on the LVGL task via lv_async_call. The
- *     LVGL task implicitly owns the LVGL mutex during its callbacks,
- *     so the snapshot routine doesn't need to grab anything. The
- *     console task (which received the `?dump` line) waits on a
- *     semaphore up to 3 s.
- *   - We snapshot the screen + lv_layer_top() separately and composite
- *     the top in software. lv_snapshot_take on the active screen alone
- *     misses widgets parented to lv_layer_top, which is where the
- *     UI shell (dots / scene name) lives in Aurora.
- *   - The downsample is a box filter that averages in 8-bit channel
- *     space after RGB565 bit-replication-expand. Nearest-neighbour
- *     downsamples produce "rainbow speckles" on anti-aliased thin lines
- *     because the RGB565 quantisation grid doesn't preserve hue across
- *     neighbouring AA pixels.
+ * Non-square panels:
+ *   - target_h preserves the active panel aspect ratio:
+ *     target_h = round(target_w * src_h / src_w).
+ *     On square panels (480x480, 466x466), target_h == target_w.
+ *
+ * Memory:
+ *   - Uses PSRAM when present on the target, falling back to DEFAULT heap
+ *     on PSRAM-less boards (ESP32-C3 / ESP32-C6 / ESP32-S3 N8).
  */
 
 #include "harness/screenshot.h"
+#include "harness/bsp_iface.h"
 #include "harness/console_protocol.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-#include "lvgl.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
-#include "esp_timer.h"
+#include "lvgl.h"
 
 /* ── base64 ──────────────────────────────────────────────────────── */
 
@@ -45,7 +39,6 @@ static const char b64chars[] =
 
 static void b64_encode_chunk(const uint8_t *in, size_t n, char *out)
 {
-    /* n must be 1, 2, or 3 */
     uint32_t v = (uint32_t)in[0] << 16;
     if (n > 1) v |= (uint32_t)in[1] << 8;
     if (n > 2) v |= (uint32_t)in[2];
@@ -57,20 +50,18 @@ static void b64_encode_chunk(const uint8_t *in, size_t n, char *out)
 
 /* ── persistent snapshot buffer + async machinery ─────────────────── */
 
-static lv_draw_buf_t      *s_snap_buf = NULL;
-static int32_t             s_snap_w   = 0;
-static int32_t             s_snap_h   = 0;
-static SemaphoreHandle_t   s_dump_done_sem;
-static lv_result_t         s_dump_async_result;
+static lv_draw_buf_t    *s_snap_buf = NULL;
+static int32_t           s_snap_w   = 0;
+static int32_t           s_snap_h   = 0;
+static SemaphoreHandle_t s_dump_done_sem = NULL;
+static lv_result_t       s_dump_async_result = LV_RESULT_INVALID;
 
-/* Composite a top-layer ARGB8888 buffer over a screen RGB565 buffer.
- * In-place on screen_buf. */
 static void composite_top_over_screen(lv_draw_buf_t *screen, lv_draw_buf_t *top)
 {
     int32_t W = screen->header.w;
     int32_t H = screen->header.h;
-    int32_t s_stride_px = screen->header.stride / 2;     /* RGB565 */
-    int32_t t_stride_px = top->header.stride / 4;        /* ARGB8888 */
+    int32_t s_stride_px = screen->header.stride / 2; /* RGB565 */
+    int32_t t_stride_px = top->header.stride / 4;    /* ARGB8888 */
     uint16_t *sbuf = (uint16_t *)screen->data;
     uint32_t *tbuf = (uint32_t *)top->data;
 
@@ -80,7 +71,9 @@ static void composite_top_over_screen(lv_draw_buf_t *screen, lv_draw_buf_t *top)
         for (int x = 0; x < W; ++x) {
             uint32_t tp = trow[x];
             uint8_t a = (uint8_t)((tp >> 24) & 0xFF);
-            if (a == 0) continue;
+            if (a == 0) {
+                continue;
+            }
             uint8_t tr = (uint8_t)((tp >> 16) & 0xFF);
             uint8_t tg = (uint8_t)((tp >>  8) & 0xFF);
             uint8_t tb = (uint8_t)( tp        & 0xFF);
@@ -119,29 +112,19 @@ static void do_snapshot_async(void *user)
         }
     }
 
-    if (s_dump_done_sem) xSemaphoreGive(s_dump_done_sem);
+    if (s_dump_done_sem) {
+        xSemaphoreGive(s_dump_done_sem);
+    }
 }
 
 /* ── cmd_dump ────────────────────────────────────────────────────── */
 
-/* Maximum target_w we accept. Bumped from the legacy 256 cap so the
- * agent-dashboard's dual-pane sessions scene can be captured at full
- * panel resolution (gap G-F1b). At 1024×1024×2 RGB565 the downsample
- * buffer is ~2 MB, still well inside the typical PSRAM budget (the
- * Aurora board has 8 MB external + 512 KB internal) — but the firmware
- * caps at the active screen dimensions anyway, so a `w=2048` request
- * downgrades to whatever the panel actually is. */
-/* Emit-loop yield interval — see the comment at the emit loop. */
-#define DUMP_YIELD_US      (200 * 1000)
-
-#define DUMP_TARGET_W_MIN  32
-#define DUMP_TARGET_W_MAX  2048
+#define DUMP_YIELD_US     (200 * 1000)
+#define DUMP_TARGET_W_MIN 32
+#define DUMP_TARGET_W_MAX 2048
 
 static int cmd_dump(const console_args_t *args)
 {
-    /* requested = what the host asked for (before clamping); actual =
-     * what the device will emit. Both end up in the OK line so the host
-     * can detect silent downgrades (G-F1b). */
     int requested_w = 128;
     bool w_was_set = false;
     for (int i = 1; i < args->argc; ++i) {
@@ -154,7 +137,7 @@ static int cmd_dump(const console_args_t *args)
             }
         }
     }
-    /* Clamp to the absolute legal range first. */
+
     int target_w = requested_w;
     const char *clamp_reason = "ok";
     if (!w_was_set) {
@@ -167,50 +150,81 @@ static int cmd_dump(const console_args_t *args)
         clamp_reason = "above_max";
     }
 
-    lv_obj_t *scr = lv_screen_active();
-    int32_t src_w = lv_obj_get_width(scr);
-    int32_t src_h = lv_obj_get_height(scr);
-    if (src_w <= 0 || src_h <= 0) {
-        console_reply_err("invalid screen size %dx%d", (int)src_w, (int)src_h);
+    const bool has_psram = heap_caps_get_total_size(MALLOC_CAP_SPIRAM) > 0;
+    const uint32_t alloc_caps = has_psram
+                                    ? (MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                                    : (MALLOC_CAP_DEFAULT | MALLOC_CAP_8BIT);
+
+    if (s_dump_done_sem == NULL) {
+        s_dump_done_sem = xSemaphoreCreateBinary();
+    }
+    xSemaphoreTake(s_dump_done_sem, 0);
+
+    int32_t src_w = 0;
+    int32_t src_h = 0;
+    size_t alloc_need = 0;
+    size_t alloc_free = 0;
+    int alloc_err = 0; /* 1=invalid screen, 2=mem low, 3=draw_buf_create */
+
+    if (!bsp_display_lock((uint32_t)-1)) {
+        console_reply_err("dump: failed to acquire display lock");
         return 1;
     }
-    /* And clamp to the active screen — there is no useful information
-     * past panel resolution and we'd waste PSRAM on the downsample
-     * buffer. The host learns from `reason=panel_cap` in the OK line
-     * that it didn't get the size it asked for. */
-    if (target_w > src_w) {
-        target_w = (int)src_w;
-        clamp_reason = "panel_cap";
-    }
-    int target_h = target_w;
 
-    if (s_snap_buf == NULL || s_snap_w != src_w || s_snap_h != src_h) {
+    lv_obj_t *scr = lv_screen_active();
+    src_w = scr ? lv_obj_get_width(scr) : 0;
+    src_h = scr ? lv_obj_get_height(scr) : 0;
+    if (src_w <= 0 || src_h <= 0) {
+        alloc_err = 1;
+    } else if (s_snap_buf == NULL || s_snap_w != src_w || s_snap_h != src_h) {
         if (s_snap_buf) {
             lv_draw_buf_destroy(s_snap_buf);
             s_snap_buf = NULL;
         }
-        size_t need = (size_t)src_w * (size_t)src_h * 2;
-        if (heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < need + 16 * 1024) {
-            console_reply_err("psram low: need %u, free %u",
-                              (unsigned)need,
-                              (unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
-            return 1;
+        alloc_need = (size_t)src_w * (size_t)src_h * 2;
+        alloc_free = heap_caps_get_free_size(has_psram ? MALLOC_CAP_SPIRAM : MALLOC_CAP_DEFAULT);
+        if (alloc_free < alloc_need + 16 * 1024) {
+            alloc_err = 2;
+        } else {
+            s_snap_buf = lv_draw_buf_create(src_w, src_h,
+                                             LV_COLOR_FORMAT_RGB565,
+                                             LV_STRIDE_AUTO);
+            if (!s_snap_buf) {
+                alloc_err = 3;
+            } else {
+                s_snap_w = src_w;
+                s_snap_h = src_h;
+            }
         }
-        s_snap_buf = lv_draw_buf_create(src_w, src_h,
-                                         LV_COLOR_FORMAT_RGB565,
-                                         LV_STRIDE_AUTO);
-        if (!s_snap_buf) {
-            console_reply_err("lv_draw_buf_create failed (need %u)", (unsigned)need);
-            return 1;
-        }
-        s_snap_w = src_w;
-        s_snap_h = src_h;
     }
 
-    if (s_dump_done_sem == NULL) s_dump_done_sem = xSemaphoreCreateBinary();
-    xSemaphoreTake(s_dump_done_sem, 0);
+    if (alloc_err == 0) {
+        lv_async_call(do_snapshot_async, NULL);
+    }
+    bsp_display_unlock();
 
-    lv_async_call(do_snapshot_async, NULL);
+    if (alloc_err == 1) {
+        console_reply_err("invalid screen size %dx%d", (int)src_w, (int)src_h);
+        return 1;
+    }
+    if (alloc_err == 2) {
+        console_reply_err("heap low: need %u, free %u",
+                          (unsigned)alloc_need, (unsigned)alloc_free);
+        return 1;
+    }
+    if (alloc_err == 3) {
+        console_reply_err("lv_draw_buf_create failed (need %u)", (unsigned)alloc_need);
+        return 1;
+    }
+
+    if (target_w > src_w) {
+        target_w = (int)src_w;
+        clamp_reason = "panel_cap";
+    }
+    int target_h = (int)(((int64_t)target_w * src_h + src_w / 2) / src_w);
+    if (target_h < 1) {
+        target_h = 1;
+    }
 
     if (xSemaphoreTake(s_dump_done_sem, pdMS_TO_TICKS(3000)) != pdTRUE) {
         console_reply_err("snapshot timed out (LVGL task not draining)");
@@ -222,13 +236,11 @@ static int cmd_dump(const console_args_t *args)
     }
     lv_draw_buf_t *snap = s_snap_buf;
 
-    /* Box-filter downsample to target_w x target_h in PSRAM. */
     size_t out_px = (size_t)target_w * (size_t)target_h;
     size_t out_bytes = out_px * 2;
-    uint16_t *small = (uint16_t *)heap_caps_malloc(out_bytes,
-                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint16_t *small = (uint16_t *)heap_caps_malloc(out_bytes, alloc_caps);
     if (!small) {
-        console_reply_err("psram alloc %u bytes failed", (unsigned)out_bytes);
+        console_reply_err("downsample alloc %u bytes failed", (unsigned)out_bytes);
         return 1;
     }
 
@@ -271,38 +283,16 @@ static int cmd_dump(const console_args_t *args)
     char meta[160];
     snprintf(meta, sizeof(meta), "w=%d h=%d fmt=RGB565LE bytes=%u",
              target_w, target_h, (unsigned)out_bytes);
-    /* Self-describing OK: name the tag so host parsers don't have to
-     * grep firmware source (agent-dashboard G-4), and include the
-     * requested-vs-actual width + reason so the host can detect
-     * silent downgrades from the requested w (G-F1b). */
     console_reply_ok(
         "dump start tag=DUMP %s w_requested=%d w_actual=%d reason=%s",
         meta, requested_w, target_w, clamp_reason);
     console_begin_payload("DUMP", meta);
 
-    /* 48 input bytes per 64-char output line.
-     *
-     * The emit loop MUST yield periodically. A full-panel dump is ~9000
-     * lines / ~590 KB over USB-CDC and takes ~5 s; the task watchdog
-     * fires at 5 s and watches BOTH idle tasks, so a loop that never
-     * blocks starves idle and reboots the device right at the finish
-     * line. That was the long-standing "full-size screenshot rides the
-     * TWDT edge — any extra render load mid-dump reboots the device"
-     * hazard. Its real cost was not the occasional reboot: it meant
-     * nobody could verify at panel resolution, so visual bugs that only
-     * show at 1:1 (clipped glyphs, few-px misalignment) stayed invisible
-     * behind downsampled captures.
-     *
-     * Yield on ELAPSED TIME, not on a line count — the cost then scales
-     * with how slow the link actually is instead of with resolution. At
-     * 200 ms a 5 s dump yields ~25 times and adds ~0.25 s while
-     * guaranteeing idle runs at least every ~210 ms, a 20x margin inside
-     * the 5 s timeout. A 128 px dump yields once or twice. */
     const uint8_t *p = (const uint8_t *)small;
     size_t left = out_bytes;
     char line[72];
     int64_t last_yield_us = esp_timer_get_time();
-    while (left > 0) {
+    while (left > 0 && !console_protocol_payload_failed()) {
         size_t chunk = left >= 48 ? 48 : left;
         int line_len = 0;
         size_t i = 0;
@@ -313,27 +303,27 @@ static int cmd_dump(const console_args_t *args)
             i += n;
         }
         line[line_len++] = '\n';
-        fwrite(line, 1, line_len, stdout);
+        console_write_raw(line, (size_t)line_len);
         p += chunk;
         left -= chunk;
 
         int64_t now_us = esp_timer_get_time();
         if (now_us - last_yield_us >= DUMP_YIELD_US) {
-            fflush(stdout);     /* never hand over a half-written line */
-            vTaskDelay(1);      /* one tick — long enough for idle to run */
+            vTaskDelay(1);
             last_yield_us = now_us;
         }
     }
-    fflush(stdout);
     console_end_payload("DUMP");
 
     free(small);
-    return 0;
+    return console_protocol_payload_failed() ? 1 : 0;
 }
 
-static const console_cmd_t s_cmd_dump = { "?dump", cmd_dump,
-    "screenshot DUMP_BEGIN/END base64 RGB565 (default 128x128; pass w=N; "
-    "capped at panel width or 2048 — see w_actual/reason in OK line)" };
+static const console_cmd_t s_cmd_dump = {
+    "?dump", cmd_dump,
+    "screenshot DUMP_BEGIN/END base64 RGB565 (default w=128, aspect-preserved; "
+    "pass w=N capped at panel width or 2048)"
+};
 
 void harness_screenshot_register(void)
 {

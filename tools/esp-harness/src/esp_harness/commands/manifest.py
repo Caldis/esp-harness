@@ -25,7 +25,6 @@ own output.
 from __future__ import annotations
 
 import argparse
-import importlib
 import json
 import time
 from dataclasses import dataclass, field
@@ -36,7 +35,6 @@ from esp_harness.core.config import load_config
 from esp_harness.core.console_session import ConsoleSession
 from esp_harness.exit_codes import (
     AMBIGUOUS_DEVICE,
-    GENERIC_ERROR,
     NO_DEVICE,
     OK,
 )
@@ -131,8 +129,8 @@ TOOLKIT_COMMANDS: list[dict[str, object]] = [
     {
         "name": "cycle",
         "summary": "Execute the full build-flash-verify loop from harness.json.",
-        "args": [],
-        "exit_codes": [0, 20, 30, 50, 51],
+        "args": ["[--project DIR]", "[--port PORT]", "[--size N]"],
+        "exit_codes": [0, 10, 12, 20, 30, 50, 51],
     },
     {
         "name": "verify",
@@ -193,10 +191,10 @@ TOOLKIT_COMMANDS: list[dict[str, object]] = [
     },
     {
         "name": "new",
-        "summary": "Scaffold a new ESP-IDF + LVGL project consuming aurora-harness.",
+        "summary": "Scaffold a new ESP-IDF + LVGL project consuming esp-harness-core.",
         "args": ["<name>", "[--component-source vendor|link|depend]", "[--harness-root DIR]"],
         "exit_codes": [0, 1],
-        "notes": "Generates main/<name>_main.c + scene_hello.c + CMakeLists + AGENT.md + sdkconfig.defaults. Three vendoring modes: vendor (default, self-contained copy), link (sibling EXTRA_COMPONENT_DIRS), depend (idf_component.yml registry — requires publish).",
+        "notes": "Generates main/<name>_main.c + scene_hello.c + CMakeLists + AGENTS.md + sdkconfig.defaults. Three vendoring modes: vendor (default, self-contained copy), link (sibling EXTRA_COMPONENT_DIRS), depend (idf_component.yml registry).",
     },
     {
         "name": "init",
@@ -223,6 +221,24 @@ TOOLKIT_COMMANDS: list[dict[str, object]] = [
                   "and indices come from <project>/sim/scenes.json (each consumer "
                   "ships their own); the framework no longer hardcodes any "
                   "consumer's scene list."),
+    },
+    {
+        "name": "adversarial",
+        "summary": "Run adversarial falsify/verify personas against a project or device.",
+        "args": ["[--project DIR]", "[--port PORT]"],
+        "exit_codes": [0, 1],
+    },
+    {
+        "name": "check",
+        "summary": "Run cross-platform, agent-doc, and optional clang-tidy static checks.",
+        "args": ["[--project DIR]", "[--clang-tidy]", "[--max-doc-kb N]"],
+        "exit_codes": [0, 1],
+    },
+    {
+        "name": "clean-harness",
+        "summary": "Prune old non-preserved files in .harness/ to stay within quota.",
+        "args": ["[--project DIR]", "[--max-mb N]", "[--apply]"],
+        "exit_codes": [0],
     },
 ]
 
@@ -311,6 +327,7 @@ def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, in
 
 def run(args: argparse.Namespace, output: Output) -> int:
     started = time.monotonic()
+    cfg = load_config()
     manifest: dict[str, object] = {
         "toolkit_version": __version__,
         "toolkit_commands": TOOLKIT_COMMANDS,
@@ -323,12 +340,23 @@ def run(args: argparse.Namespace, output: Output) -> int:
     }
 
     if not args.no_device:
-        port, code = _resolve_port(args.port, output)
-        if port is None and code != OK:
-            # No port — return toolkit-only manifest with a note, exit 0.
+        port, code = ports_mod.resolve_port(
+            args.port,
+            config_port=cfg.port if cfg and cfg.port else None,
+            board=cfg.board if cfg and cfg.board else None,
+            project_dir=cfg.config_path if cfg else None,
+            output=output,
+            emit_failure=False,
+        )
+        if port is None:
+            reason = (
+                "Multiple ESP32 ports detected; pass --port or configure harness.json/hardware.local.json."
+                if code == AMBIGUOUS_DEVICE
+                else "No ESP32 port detected; pass --port or skip with --no-device."
+            )
             manifest["device"] = {
                 "available": False,
-                "error": "No ESP32 port detected; pass --port or skip --no-device.",
+                "error": reason,
             }
         else:
             dm = _fetch_device_manifest(port, args.baud, args.timeout)
@@ -342,7 +370,6 @@ def run(args: argparse.Namespace, output: Output) -> int:
     else:
         manifest["device"] = {"available": False, "skipped": True}
 
-    cfg = load_config()
     project_section = None
     if cfg:
         project_section = {
@@ -360,10 +387,13 @@ def run(args: argparse.Namespace, output: Output) -> int:
     # Always emit JSON, regardless of --json flag — manifest is a machine
     # artifact. The Output wrapper still adds a human line if non-JSON
     # mode, which is harmless.
+    dev_section = manifest.get("device")
+    dev_cmds = dev_section.get("commands", []) if isinstance(dev_section, dict) else []
+    dev_scenes = dev_section.get("scenes", []) if isinstance(dev_section, dict) else []
     output.success(manifest, human=(
         f"manifest: {len(TOOLKIT_COMMANDS)} toolkit cmds, "
-        f"{len(manifest.get('device', {}).get('commands', []))} device cmds, "  # type: ignore[union-attr]
-        f"{len(manifest.get('device', {}).get('scenes', []))} scenes "  # type: ignore[union-attr]
+        f"{len(dev_cmds)} device cmds, "
+        f"{len(dev_scenes)} scenes "
         f"({elapsed_ms} ms)"
     ))
     return OK

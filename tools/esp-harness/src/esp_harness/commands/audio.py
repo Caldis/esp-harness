@@ -26,12 +26,10 @@ try:
 except ImportError as e:
     raise ImportError("pyserial is required. pip install pyserial") from e
 
-from esp_harness.core import ports as ports_mod
+from esp_harness.core.serial_io import open_serial
 from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
     DEVICE_BUSY,
     GENERIC_ERROR,
-    NO_DEVICE,
     OK,
 )
 from esp_harness.output import Output
@@ -96,39 +94,12 @@ def add_subparser(sub, add_common_flags) -> None:
 
 
 def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    if requested:
-        return requested, OK
-    chosen, candidates = ports_mod.detect_one_esp_port()
-    if chosen is not None:
-        return chosen.port, OK
-    if not candidates:
-        output.failure(exit_code=NO_DEVICE, error="No ESP32 port found.")
-        return None, NO_DEVICE
-    output.failure(
-        exit_code=AMBIGUOUS_DEVICE,
-        error=f"Ambiguous: {len(candidates)} candidates. Pass --port.",
-        details={"candidates": [c.to_dict() for c in candidates]},
-    )
-    return None, AMBIGUOUS_DEVICE
+    from esp_harness.core import ports as ports_mod
+    return ports_mod.resolve_port(requested, output=output)
 
 
 def _open_serial(port: str, baud: int) -> "serial.Serial":
-    """Open without DTR/RTS reset pulse — ESP32-S3 native USB-JTAG treats
-    DTR transitions as a reset signal."""
-    ser = serial.Serial()
-    ser.port = port
-    ser.baudrate = baud
-    ser.timeout = 0.1
-    ser.write_timeout = 1.0
-    ser.dtr = False
-    ser.rts = False
-    ser.open()
-    try:
-        ser.dtr = False
-        ser.rts = False
-    except Exception:
-        pass
-    return ser
+    return open_serial(port, baud=baud, read_timeout=0.1, write_timeout=1.0, no_reset=True)
 
 
 def _exchange(ser: "serial.Serial", line: str, timeout: float) -> tuple[str | None, str | None]:
@@ -243,10 +214,11 @@ def run(args: argparse.Namespace, output: Output) -> int:
 
     # ok_payload is whatever followed "OK:" — typically a JSON blob.
     parsed: object = ok_payload
-    try:
-        parsed = json.loads(ok_payload)
-    except Exception:
-        pass
+    if ok_payload is not None:
+        try:
+            parsed = json.loads(ok_payload)
+        except Exception:
+            pass
 
     output.success(
         {

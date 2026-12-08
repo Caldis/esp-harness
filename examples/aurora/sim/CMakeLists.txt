@@ -2,7 +2,8 @@
 #
 # Layout assumption (monorepo v1.5+):
 #   esp-harness/
-#     components/aurora-harness/      ← scene framework + console protocol
+#     components/esp-harness-console/  ← line-protocol console (zero LVGL)
+#     components/esp-harness-ui/       ← LVGL scene framework + overlays
 #     sim-base/                        ← board-agnostic stubs + mock_bsp + SDL2 base
 #     examples/aurora/
 #       main/                          ESP-IDF target source
@@ -21,8 +22,9 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 if(NOT DEFINED ESP_HARNESS_ROOT)
     set(ESP_HARNESS_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../../..)
 endif()
-set(SIM_BASE          ${ESP_HARNESS_ROOT}/sim-base)
-set(HARNESS_COMPONENT ${ESP_HARNESS_ROOT}/components/aurora-harness)
+set(SIM_BASE        ${ESP_HARNESS_ROOT}/sim-base)
+set(HARNESS_CONSOLE ${ESP_HARNESS_ROOT}/components/esp-harness-console)
+set(HARNESS_UI      ${ESP_HARNESS_ROOT}/components/esp-harness-ui)
 
 # SDL2: prefer raw -DSDL2_PREFIX over find_package, because the upstream
 # `sdl2-devel-*-mingw.zip` ships a sdl2-config.cmake with hardcoded build
@@ -66,7 +68,8 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/../main
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/peripherals
     ${CMAKE_CURRENT_SOURCE_DIR}/../main/scenes
-    ${HARNESS_COMPONENT}/include           # harness/scene_framework.h etc.
+    ${HARNESS_CONSOLE}/include             # harness/console_protocol.h etc.
+    ${HARNESS_UI}/include                  # harness/scene_framework.h etc.
     ${LVGL_DIR}
     ${LVGL_DIR}/src
     ${SDL2_INCLUDE_DIRS}                   # /include — for <SDL2/SDL.h>
@@ -106,14 +109,14 @@ set(AURORA_SCENES
     "${CMAKE_CURRENT_SOURCE_DIR}/../main/scenes/scene_track.c"    # XX  — progress demo
 )
 
-# Aurora framework files that don't touch ESP-IDF directly. v1.4:
-# scene_framework lives in components/aurora-harness — we compile its
-# source directly here (no IDF component manager on host) to keep the
-# sim build a single executable.
+# Aurora framework files that don't touch ESP-IDF directly.
+# scene_framework / toast / progress live in components/esp-harness-ui —
+# we compile their sources directly here (no IDF component manager on
+# host) to keep the sim build a single executable.
 set(AURORA_FRAMEWORK
-    "${HARNESS_COMPONENT}/src/scene_framework.c"
-    "${HARNESS_COMPONENT}/src/toast.c"
-    "${HARNESS_COMPONENT}/src/progress.c"
+    "${HARNESS_UI}/src/scene_framework.c"
+    "${HARNESS_UI}/src/toast.c"
+    "${HARNESS_UI}/src/progress.c"
     "${SIM_BASE}/mock_bsp.c"
     "${CMAKE_CURRENT_SOURCE_DIR}/../main/ui_shell.c"
 )

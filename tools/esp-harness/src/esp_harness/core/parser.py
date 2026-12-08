@@ -4,7 +4,7 @@ plus host-side helpers for reading the multi-line reply forms.
 Two surfaces live here:
 
 1. :func:`tokenise_console_line` — the canonical Python port of
-   ``components/aurora-harness/src/console_protocol.c::dispatch_line``.
+   ``components/esp-harness-console/include/harness/console_tokenize.h``.
    Consumer projects (mocks, test rigs, host-side bridges) parse console
    lines exactly the way the device will, without copying the C
    algorithm. The parity test in ``tests/test_parser.py`` pins the two
@@ -39,7 +39,7 @@ Usage::
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterable, Iterator, Optional
 
 MAX_ARGS = 8       # mirrors CONSOLE_MAX_ARGS in console_protocol.h
@@ -129,6 +129,63 @@ def tokenise_console_line(line: str) -> list[str]:
         while p < end and line[p] in (" ", "\t"):
             p += 1
     return argv
+
+
+def tokenise_console_line_checked(line: str) -> tuple[list[str], Optional[str]]:
+    """Strict 1:1 mirror of ``console_tokenize()`` in ``console_tokenize.h``.
+
+    Returns ``(argv, error)``. On error (``"too many arguments"`` or
+    ``"unterminated quote"``), ``argv`` is cleared to ``[]`` just like C.
+    """
+    end = len(line)
+    while end > 0 and line[end - 1] in ("\r", " ", "\t"):
+        end -= 1
+    p = 0
+    while p < end and line[p] in (" ", "\t"):
+        p += 1
+    if p == end:
+        return [], None
+
+    argv: list[str] = []
+    while p < end:
+        if len(argv) >= MAX_ARGS:
+            return [], "too many arguments"
+        out: list[str] = []
+        quoted_token = line[p] == '"'
+        in_quote = False
+        if quoted_token:
+            in_quote = True
+            p += 1
+        while p < end:
+            ch = line[p]
+            if not in_quote and ch in (" ", "\t"):
+                break
+            if quoted_token and ch == "\\" and p + 1 < end:
+                out.append(ch)
+                out.append(line[p + 1])
+                p += 2
+                continue
+            if ch == '"':
+                if quoted_token:
+                    nx = line[p + 1] if p + 1 < end else ""
+                    if nx == "" or nx in (" ", "\t"):
+                        in_quote = False
+                        p += 1
+                        break
+                    out.append(ch)
+                    p += 1
+                    continue
+                in_quote = not in_quote
+                p += 1
+                continue
+            out.append(ch)
+            p += 1
+        if in_quote:
+            return [], "unterminated quote"
+        argv.append("".join(out))
+        while p < end and line[p] in (" ", "\t"):
+            p += 1
+    return argv, None
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -280,11 +337,7 @@ class PayloadFollowsReader:
                 return
             m_begin = _BEGIN_RE.match(line)
             if m_begin and m_begin.group(1) == self._await_tag \
-                    and not self._await_buf and not self._await_begin_seen:
-                # Skip the framing BEGIN line; merge its key=val pairs
-                # into meta (the OK body and the BEGIN body each carry
-                # useful fields — the OK has `tag=`, the BEGIN has
-                # `fmt=` / `bytes=`).
+                    and not self._await_begin_seen:
                 begin_meta = m_begin.group(2)
                 if begin_meta:
                     self._await_meta = (
@@ -292,6 +345,21 @@ class PayloadFollowsReader:
                         if self._await_meta else begin_meta
                     )
                 self._await_begin_seen = True
+                return
+            if not self._await_begin_seen:
+                # Before `<TAG>_BEGIN` arrives, out-of-band EVT/ERR/log lines
+                # must NOT be folded into `_await_buf` (which previously also
+                # prevented `<TAG>_BEGIN` from being recognized!).
+                m_evt = _EVT_RE.match(line)
+                if m_evt:
+                    yield ReplyEvent(kind="evt", text=m_evt.group(1))
+                    return
+                m_err = _ERR_RE.match(line)
+                if m_err:
+                    self.reset()
+                    yield ReplyEvent(kind="err", text=m_err.group(1))
+                    return
+                yield ReplyEvent(kind="log", text=line)
                 return
             self._await_buf.append(line)
             return
@@ -305,6 +373,11 @@ class PayloadFollowsReader:
                 self._await_meta = m_begin.group(2)
                 self._await_tag_pending = False
                 self._await_begin_seen = True
+                return
+            m_evt = _EVT_RE.match(line)
+            if m_evt:
+                # Out-of-band EVT before BEGIN — surface it and keep waiting.
+                yield ReplyEvent(kind="evt", text=m_evt.group(1))
                 return
             # Anything else aborts the wait (firmware bug or out-of-
             # band log line). Surface it as a log event.

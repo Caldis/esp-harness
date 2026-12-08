@@ -12,13 +12,17 @@ import re
 import time
 from pathlib import Path
 
-from esp_harness.core import idf_runner, patches
+from esp_harness.core import idf_runner, patches, sdkconfig_guard
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import BUILD_FAILED, OK, PROJECT_NOT_FOUND
 from esp_harness.output import Output
 
 # gcc/clang error: "/path/file.c:42:10: error: 'foo' undeclared"
-_GCC_RE = re.compile(r"^(?P<file>[^\s:][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*(?P<level>error|fatal error|warning):\s*(?P<msg>.*)$")
+# Also matches Windows drive-letter paths: "D:/path/file.c:42:10: error: ..."
+_GCC_RE = re.compile(
+    r"^(?P<file>(?:[A-Za-z]:)?[^\s:][^:]*):(?P<line>\d+):(?:(?P<col>\d+):)?\s*"
+    r"(?P<level>error|fatal error|warning):\s*(?P<msg>.*)$"
+)
 # ninja: error / FAILED: lines
 _NINJA_FAILED_RE = re.compile(r"^(?:FAILED:|ninja: error:)\s*(?P<msg>.*)$")
 # ld.lld errors
@@ -99,11 +103,18 @@ def run(args: argparse.Namespace, output: Output) -> int:
     output.info(f"building project: {project}")
 
     started = time.monotonic()
+    started_wall = time.time()
     live_print = (not args.quiet) and (not output.json_mode)
 
     def on_line(line: str) -> None:
         if live_print:
             print(line)
+
+    # Pre-build: guard stale sdkconfig against edited sdkconfig.defaults fragments
+    defaults_file = project / "sdkconfig.defaults"
+    if defaults_file.is_file():
+        if sdkconfig_guard.ensure_sdkconfig_matches(project / "sdkconfig", defaults_file):
+            output.info("sdkconfig.defaults changed — dropped stale sdkconfig for clean reconfigure")
 
     # Pre-build: apply known managed_components patches if managed_components
     # already exists from a previous reconfigure (idempotent).
@@ -174,24 +185,29 @@ def run(args: argparse.Namespace, output: Output) -> int:
         return 100
 
     # Sanity gate against `returncode == 0 but nothing actually built`:
-    # if no ELF newer than this invocation's start, treat as failure.
-    # Catches any other future "warning but exit 0" cases we don't yet
-    # know about.
-    if returncode == 0 and artifacts.get("elf"):
+    # compare ELF wall-clock mtime against started_wall (not time.monotonic!).
+    # Legitimate incremental no-op builds still print "Project build complete."
+    # from idf.py/ninja, so only fail when BOTH that marker is absent AND
+    # the ELF predates this build invocation.
+    build_completed_marker = any(
+        "Project build complete" in line or "no work to do" in line
+        for line in all_lines
+    )
+    if returncode == 0 and artifacts.get("elf") and not build_completed_marker:
         try:
             import os as _os
             elf_mtime = _os.path.getmtime(artifacts["elf"])
-            if elf_mtime < started - 5.0:  # 5s slack for clock skew
+            if elf_mtime < started_wall - 5.0:  # 5s slack for clock skew
                 output.failure(
                     exit_code=BUILD_FAILED,
                     error=("build returned 0 but no new artifact produced "
                            "(ELF mtime predates build start by "
-                           f"{started - elf_mtime:.0f}s)."),
+                           f"{started_wall - elf_mtime:.0f}s)."),
                     details={
                         "elapsed_ms": elapsed_ms,
                         "project": str(project),
                         "elf": artifacts["elf"],
-                        "elf_age_seconds": int(started - elf_mtime),
+                        "elf_age_seconds": int(started_wall - elf_mtime),
                     },
                     human="The toolchain ran but produced no output. "
                           "Likely an environment-detection short-circuit. "
@@ -203,6 +219,14 @@ def run(args: argparse.Namespace, output: Output) -> int:
             pass
 
     if returncode == 0:
+        try:
+            sdkconfig_guard.write_build_provenance(
+                project,
+                elf_path=Path(artifacts["elf"]) if artifacts.get("elf") else None,
+                bin_path=Path(artifacts["bin"]) if artifacts.get("bin") else None,
+            )
+        except Exception:
+            pass
         payload = {
             "elapsed_ms": elapsed_ms,
             "project": str(project),

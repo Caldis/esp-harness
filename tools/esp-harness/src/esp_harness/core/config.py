@@ -6,9 +6,8 @@ absent, commands fall back to CLI args (backward compat).
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 CONFIG_FILENAME = "harness.json"
 MAX_WALK_UP = 10
@@ -25,6 +24,7 @@ class HarnessConfig:
     agent_verify: str
     agent_cycle: list[str]
     config_path: Path  # directory containing harness.json
+    screen_size: int = 480
 
     def enabled_modules(self) -> list[str]:
         return sorted(k for k, v in self.modules.items() if v)
@@ -35,6 +35,7 @@ class HarnessConfig:
             "version": self.version,
             "board": self.board,
             "port": self.port,
+            "screen_size": self.screen_size,
             "modules": self.modules,
             "agent": {
                 "bootstrap": self.agent_bootstrap,
@@ -66,6 +67,12 @@ def _parse(path: Path, config_dir: Path) -> HarnessConfig | None:
     except (json.JSONDecodeError, OSError):
         return None
     agent = raw.get("agent", {})
+    display = raw.get("display", {}) if isinstance(raw.get("display"), dict) else {}
+    raw_size = raw.get("screen_size", display.get("width", 480))
+    try:
+        screen_size = int(raw_size)
+    except (TypeError, ValueError):
+        screen_size = 480
     return HarnessConfig(
         name=raw.get("name", ""),
         version=raw.get("version", "0.1.0"),
@@ -76,4 +83,5 @@ def _parse(path: Path, config_dir: Path) -> HarnessConfig | None:
         agent_verify=agent.get("verify", "esp-harness verify"),
         agent_cycle=agent.get("cycle", ["build", "flash", "verify"]),
         config_path=config_dir,
+        screen_size=screen_size,
     )
