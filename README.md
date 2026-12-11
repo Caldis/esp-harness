@@ -153,7 +153,7 @@ esp-harness sim diff                     # 13 scenes vs golden baseline
 
 → [`docs/architecture.md`](./docs/architecture.md) (the 3-layer mental model)
 → [`docs/manifesto.md`](./docs/manifesto.md) (the design philosophy)
-→ [`AGENT.md`](./AGENT.md) (for AI sessions specifically)
+→ [`AGENTS.md`](./AGENTS.md) (repository layout and engineering rules)
 → [`.github/CONTRIBUTING.md`](./.github/CONTRIBUTING.md) (PR workflow)
 
 ## How it compares

@@ -143,7 +143,7 @@ per-scene tolerances, see [`examples/aurora/sim/README.md`](../examples/aurora/s
 ## Repo conventions
 
 Just enough to be useful immediately; the full pedagogy is in
-[`AGENT.md`](../AGENT.md).
+[`AGENTS.md`](../AGENTS.md).
 
 ### Versioning
 
@@ -177,7 +177,7 @@ CI runs this on every push touching the relevant paths.
 ### Where docs live
 
 - **Root README.md**: three-path onboarding funnel + one-screen overview.
-- **Root AGENT.md**: cross-cutting AI-onboarding manual.
+- **Root AGENTS.md**: repository layout and engineering rules.
 - **Each artifact's own README.md**: that artifact's quickstart + API +
   limits. Component README is the longest; per-example READMEs are
   short.

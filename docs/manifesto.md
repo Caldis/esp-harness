@@ -121,7 +121,7 @@ up; the answer keeps being "not in scope".
 - A new contributor can land their first PR within an hour.
 - A user with no prior context can run the Aurora demo in 10 minutes.
 - A user can scaffold their own project and have a custom scene rendering in 30 minutes.
-- An AI session reading only `manifest --json` + `AGENT.md` can be productive on day one.
+- An AI session reading only `manifest --json` + `AGENTS.md` can be productive on day one.
 
 ## What we measure
 
