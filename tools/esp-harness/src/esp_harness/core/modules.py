@@ -2,6 +2,10 @@
 
 Each module knows how to scaffold files into a project, remove them,
 and contribute a fragment to the manifest output.
+
+v4 change: `console` requires zero-LVGL `esp-harness-console` (never pulls LVGL
+into headless projects). Display and companion modules remain available as
+opt-in or display-profile defaults for backward compatibility.
 """
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ class Module:
     name: str
     description: str
     default: bool
+    category: str = "core"
     cmake_requires: list[str] = field(default_factory=list)
     _files: dict[str, str] = field(default_factory=dict, repr=False)
 
@@ -40,36 +45,81 @@ class Module:
         return {
             "name": self.name,
             "description": self.description,
+            "category": self.category,
             "default": self.default,
             "cmake_requires": self.cmake_requires,
         }
 
 
-_MOD_SCENES = Module(
-    name="scenes",
-    description="LVGL scene framework with lifecycle hooks",
-    default=True,
-    cmake_requires=["esp-harness-core", "lvgl__lvgl"],
-)
-
 _MOD_CONSOLE = Module(
     name="console",
-    description="Line-based console protocol (OK:/ERR:/EVT:)",
+    description="Zero-LVGL line-based console protocol (OK:/ERR:/EVT:)",
     default=True,
-    cmake_requires=["esp-harness-core"],
+    category="core",
+    cmake_requires=["esp-harness-console"],
+)
+
+_MOD_NVS = Module(
+    name="nvs",
+    description="Versioned CRC32 + generation CAS NVS store with write-protection",
+    default=False,
+    category="core",
+    cmake_requires=["esp-harness-nvs"],
+)
+
+_MOD_PROBE = Module(
+    name="probe",
+    description="Zero-LVGL microsecond latency probe & GPIO loopback self-test",
+    default=False,
+    category="core",
+    cmake_requires=["esp-harness-probe"],
+)
+
+_MOD_OTA_USB = Module(
+    name="ota-usb",
+    description="Zero-LVGL dual-slot USB raw-stream OTA receiver",
+    default=False,
+    category="core",
+    cmake_requires=["esp-harness-ota"],
+)
+
+_MOD_SCENES = Module(
+    name="scenes",
+    description="LVGL scene framework with lifecycle hooks (display-lvgl plugin)",
+    default=True,
+    category="display",
+    cmake_requires=["esp-harness-core", "lvgl__lvgl"],
 )
 
 _MOD_TOAST = Module(
     name="toast",
-    description="Fire-and-forget overlay notification",
+    description="Fire-and-forget LVGL overlay notification (display-lvgl plugin)",
     default=True,
+    category="display",
     cmake_requires=["esp-harness-core"],
+)
+
+_MOD_USB_HID = Module(
+    name="usb-hid",
+    description="Zero-LVGL TinyUSB HID mouse/scroll/keyboard console harness",
+    default=False,
+    category="hardware",
+    cmake_requires=["esp-harness-hid"],
+)
+
+_MOD_CAN_BUS = Module(
+    name="can-bus",
+    description="Generic TWAI/CAN bus diagnostics & GPIO TX/RX self-test",
+    default=False,
+    category="hardware",
+    cmake_requires=["esp-harness-console", "esp-harness-probe"],
 )
 
 _MOD_BRIDGE = Module(
     name="bridge",
-    description="Python host bridge + hook_dispatch for Claude Code / Cursor",
+    description="(companion) Python host bridge + hook_dispatch for agent dashboards",
     default=False,
+    category="companion",
     _files={
         "bridge/bridge.py": (
             '"""Host bridge — forwards agent hooks to device."""\n'
@@ -86,7 +136,7 @@ _MOD_BRIDGE = Module(
             "    main()\n"
         ),
         "bridge/hook_dispatch.py": (
-            '"""Hook dispatcher — forwards Claude Code hooks to bridge."""\n'
+            '"""Hook dispatcher — forwards IDE/CLI hooks to local bridge."""\n'
             "import json, socket, sys\n"
             "\n"
             "HOST, PORT = '127.0.0.1', 7321\n"
@@ -109,8 +159,9 @@ _MOD_BRIDGE = Module(
 
 _MOD_HOOKS = Module(
     name="hooks",
-    description="Claude Code / Cursor hook configuration snippets",
+    description="(companion) IDE/CLI hook configuration snippets",
     default=False,
+    category="companion",
     _files={
         ".harness/hooks-snippet.json": (
             '{\n'
@@ -128,6 +179,7 @@ _MOD_SIM = Module(
     name="sim",
     description="SDL2 host simulator with visual regression (sim diff)",
     default=False,
+    category="display",
     _files={
         "sim/README.md": (
             "# Host Simulator\n\n"
@@ -144,6 +196,7 @@ _MOD_OTA = Module(
     name="ota",
     description="WiFi OTA update scaffold with signature verification",
     default=False,
+    category="core",
     _files={
         "main/ota/ota_update.h": (
             "#pragma once\n"
@@ -154,8 +207,9 @@ _MOD_OTA = Module(
 
 _MOD_PUSH_BANNER = Module(
     name="push-banner",
-    description="Top-slide-down tool-event overlay on lv_layer_top",
+    description="(companion) Top-slide-down overlay on lv_layer_top",
     default=False,
+    category="companion",
     cmake_requires=["esp-harness-core"],
     _files={
         "main/push_banner.h": (
@@ -171,12 +225,15 @@ _MOD_BUTTONS = Module(
     name="buttons",
     description="BOOT/USER GPIO button driver with handler registration",
     default=False,
+    category="hardware",
     cmake_requires=["espressif__button"],
 )
 
 
 MODULE_REGISTRY: list[Module] = [
     _MOD_SCENES, _MOD_CONSOLE, _MOD_TOAST,
+    _MOD_NVS, _MOD_PROBE, _MOD_OTA_USB,
+    _MOD_USB_HID, _MOD_CAN_BUS,
     _MOD_BRIDGE, _MOD_HOOKS, _MOD_SIM,
     _MOD_OTA, _MOD_PUSH_BANNER, _MOD_BUTTONS,
 ]
@@ -193,5 +250,7 @@ def list_all_modules() -> list[Module]:
     return list(MODULE_REGISTRY)
 
 
-def default_modules() -> dict[str, bool]:
+def default_modules(*, profile: str = "display") -> dict[str, bool]:
+    if profile == "headless":
+        return {m.name: (m.name in {"console", "probe"}) for m in MODULE_REGISTRY}
     return {m.name: m.default for m in MODULE_REGISTRY}

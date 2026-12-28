@@ -18,7 +18,7 @@
 ##   dependencies:
 ##     caldis/esp-harness-core: "^2.0.0"
 
-version: "2.0.0"
+version: "4.0.0"
 description: |
   Reusable console protocol + LVGL scene framework for AI-driven
   ESP32 dev loops. The C runtime layer of the esp-harness project

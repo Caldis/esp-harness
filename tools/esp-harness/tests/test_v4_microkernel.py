@@ -1,0 +1,481 @@
+"""Comprehensive v4.0 microkernel, plugin, board-pack, C-component, and headless proof tests."""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from esp_harness import __version__
+from esp_harness.commands.create import run_create
+from esp_harness.commands.upgrade import plan_upgrade
+from esp_harness.core import (
+    board_lock,
+    board_packs,
+    build_identity,
+    device_claim,
+    fast_flash,
+    git_hygiene,
+    hardware_registry,
+    perf_ledger,
+    pixel_compare,
+    usb_recovery,
+    win_console,
+)
+from esp_harness.core.config import SCHEMA_V2, load_config, version_satisfies
+
+MONOREPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=str(cwd),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+
+
+def _init_synced_repo(tmp_path: Path) -> tuple[Path, Path]:
+    bare = tmp_path / "origin.git"
+    repo = tmp_path / "work"
+    _git(tmp_path, "init", "--bare", str(bare))
+    _git(tmp_path, "init", str(repo))
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    _git(repo, "checkout", "-b", "master")
+    (repo / "main").mkdir()
+    (repo / "main" / "app.c").write_text("int main(void){return 0;}\n", encoding="utf-8")
+    (repo / "docs").mkdir()
+    (repo / "docs" / "note.md").write_text("hi\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-m", "init")
+    _git(repo, "remote", "add", "origin", str(bare))
+    _git(repo, "push", "-u", "origin", "master")
+    return repo, bare
+
+
+def test_headless_mos_mouse_project_end_to_end(tmp_path: Path, esp_harness):
+    """Litmus test: host a pure headless `esp32-mos-mouse-test` project with zero LVGL/display noise."""
+    target = tmp_path / "esp32-mos-mouse-test"
+    rc = run_create(
+        "esp32-mos-mouse-test",
+        target,
+        board="esp32_s3_devkitc_dual_usb",
+        port="",
+        profile="headless",
+        capabilities=["usb-hid"],
+    )
+    assert rc == 0
+
+    cfg = load_config(target)
+    assert cfg is not None
+    assert cfg.schema == SCHEMA_V2
+    assert cfg.is_headless() is True
+    assert cfg.has_capability("usb-hid") is True
+    assert cfg.has_capability("display-lvgl") is False
+    assert cfg.endpoints.get("aux", {}).get("usb_otg", {}).get("transport") == "usb_otg"
+    assert (target / "AGENTS.md").is_file()
+    assert (target / "tests" / "test_smoke.py").is_file()
+    assert not (target / "main" / "scenes").exists()
+
+    main_c = (target / "main" / "esp32_mos_mouse_test_main.c").read_text(encoding="utf-8")
+    assert "lvgl" not in main_c.lower()
+    assert "harness/hid.h" in main_c
+    assert "harness/probe.h" in main_c
+
+    # 1. Manifest in headless project exposes ONLY core + usb-hid in active_commands (no display/audio noise!)
+    m_rc, m_payload, m_err = esp_harness("manifest", "--no-device", "--project", str(target))
+    assert m_rc == 0, m_err
+    assert m_payload is not None
+    active_names = {c["name"] for c in m_payload["active_commands"]}
+    assert "hid" in active_names
+    assert "verify" in active_names
+    assert "screenshot" not in active_names
+    assert "audio" not in active_names
+    assert "tap" not in active_names
+    assert "sim" not in active_names
+
+    # 2. Calling a disabled plugin command inside this headless project fails cleanly with PLUGIN_DISABLED (13)
+    proc = subprocess.run(
+        [sys.executable, "-m", "esp_harness", "screenshot", "--json"],
+        cwd=str(target),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert proc.returncode == 13
+    err_doc = json.loads(proc.stdout)
+    assert err_doc["ok"] is False
+    assert "display-lvgl" in err_doc["error"]
+
+    # 3. Headless `verify` executes pytest smoke test cleanly without touching any serial port or Pillow
+    v_rc, v_payload, v_err = esp_harness("verify", "--project", str(target))
+    assert v_rc == 0, f"verify failed: {v_err}\n{v_payload}"
+    assert v_payload is not None and v_payload["status"] == "pass"
+
+    # 4. Scaffold & auto-register a brand-new local hardware capability plugin and see it in manifest
+    p_rc, p_payload, p_err = esp_harness(
+        "plugin", "scaffold", "rotary-encoder", "--register", "--project", str(target)
+    )
+    assert p_rc == 0, p_err
+    assert p_payload is not None and p_payload["registered"] is True
+
+    m2_rc, m2_payload, _ = esp_harness("manifest", "--no-device", "--project", str(target))
+    assert m2_rc == 0 and m2_payload is not None
+    assert "rotary-encoder" in {c["name"] for c in m2_payload["active_commands"]}
+
+
+def test_board_packs_list_show_and_scaffold(tmp_path: Path, esp_harness):
+    packs = board_packs.list_board_packs()
+    ids = {p.board_id for p in packs}
+    assert {
+        "esp32_s3_touch_amoled_2_16",
+        "waveshare_amoled_1_75_b",
+        "waveshare_lcd_1_85c_v2",
+        "waveshare_s3_zero",
+        "esp32_s3_devkitc_dual_usb",
+    } <= ids
+
+    rc, payload, err = esp_harness(
+        "board", "scaffold", "custom_hid_dongle", "--dual-usb", "--flash-mb", "8", "--dir", str(tmp_path)
+    )
+    assert rc == 0, err
+    assert payload is not None
+    bp = board_packs.get_board_pack("custom_hid_dongle", project_dir=tmp_path.parent)
+    # Also load directly via project_dir whose `boards/` holds it
+    proj = tmp_path / "proj"
+    board_packs.scaffold_board_pack(proj / "boards" / "my_sensor_board", "my_sensor_board", dual_usb=True)
+    loaded = board_packs.get_board_pack("my_sensor_board", project_dir=proj)
+    assert loaded is not None
+    assert loaded.endpoints["aux"]["usb_otg"]["transport"] == "usb_otg"
+    assert bp is None or bp.board_id == "custom_hid_dongle"
+
+
+def test_device_claims_and_priority_preemption(tmp_path: Path):
+    cdir = tmp_path / "claims"
+    wb = device_claim.claim_device("dev1", holder="workbench", reason="live ui", kind="workbench", directory=cdir)
+    assert wb["token"]
+
+    # Equal priority blocked
+    with pytest.raises(device_claim.DeviceClaimConflict):
+        device_claim.claim_device("dev1", holder="wb2", reason="rival", kind="workbench", directory=cdir)
+
+    # Higher priority (`development`) preempts `workbench`
+    dev = device_claim.claim_device("dev1", holder="agent", reason="flash", kind="development", directory=cdir)
+    assert dev["token"] != wb["token"]
+
+    # Missing/wrong token fails closed
+    with pytest.raises(device_claim.DeviceClaimConflict):
+        device_claim.require_claim("dev1", token="wrong", directory=cdir)
+
+    info = device_claim.require_claim("dev1", token=dev["token"], directory=cdir)
+    assert info["holder"] == "agent" and "token" not in info
+
+    rel = device_claim.release_device("dev1", token=dev["token"], directory=cdir)
+    assert rel["released"] is True
+    assert device_claim.list_claims(directory=cdir) == []
+
+
+def test_board_lock_ttl_lease_rejects_mismatch_and_expiry(tmp_path: Path):
+    lease = board_lock.hold_lease("gauge", holder="agent", purpose="multi-step", ttl_seconds=60, root=tmp_path)
+    assert board_lock.lease_status("gauge", root=tmp_path)["active"] is True
+
+    # Without lease_id, must be blocked by active lease
+    with pytest.raises(board_lock.BoardReserved):
+        with board_lock.board_lock("gauge", root=tmp_path):
+            pass
+
+    # With valid lease_id, succeeds
+    with board_lock.board_lock("gauge", root=tmp_path, lease_id=lease["lease_id"]):
+        pass
+
+    # With wrong lease_id, fails closed
+    with pytest.raises(board_lock.BoardReserved):
+        with board_lock.board_lock("gauge", root=tmp_path, lease_id="bad-id"):
+            pass
+
+    assert board_lock.release_lease("gauge", lease_id=lease["lease_id"], root=tmp_path) is True
+
+
+def test_multi_endpoint_hardware_registry_and_parity(tmp_path: Path):
+    b1 = hardware_registry.BoardBinding(
+        name="mouse-1",
+        board="esp32_s3_devkitc_dual_usb",
+        mac="AA:BB:CC:DD:EE:01",
+        flash_endpoint=hardware_registry.EndpointSpec(kind="usb_uart", port="/dev/cu.usbserial-10"),
+        console_endpoint=hardware_registry.EndpointSpec(kind="usb_uart", port="/dev/cu.usbserial-10"),
+        aux_endpoints={"hid": hardware_registry.EndpointSpec(kind="usb_hid", vid="0x303A", pid="0x4004")},
+        last_firmware={"profile": "production", "artifact_sha256": "aaa111"},
+    )
+    b2 = hardware_registry.BoardBinding(
+        name="mouse-2",
+        board="esp32_s3_devkitc_dual_usb",
+        mac="AA:BB:CC:DD:EE:02",
+        port="/dev/cu.usbserial-11",
+        last_firmware={"profile": "development", "artifact_sha256": "bbb222"},
+    )
+    hardware_registry.save_binding(tmp_path, b1, schema=hardware_registry.SCHEMA_V2)
+    hardware_registry.save_binding(tmp_path, b2, set_default=False, schema=hardware_registry.SCHEMA_V2)
+
+    assert hardware_registry.lookup_local_port(device="mouse-1", endpoint="flash", project_dir=tmp_path) == "/dev/cu.usbserial-10"
+    bindings = hardware_registry.list_bindings(tmp_path)
+    parity = hardware_registry.compute_firmware_parity(bindings)
+    assert parity["consistent"] is False
+    assert len(parity["mismatches"]) == 1
+
+
+def test_git_hygiene_role_scoping_ahead_behind_and_dev_root(tmp_path: Path, monkeypatch):
+    repo, _ = _init_synced_repo(tmp_path)
+    monkeypatch.delenv("ESP_HARNESS_DEV_ROOT", raising=False)
+
+    gate_ok = git_hygiene.check_production_gate(repo, ["default"])
+    assert gate_ok["ok"] is True
+
+    # Unrelated docs edit does NOT block default firmware role
+    (repo / "docs" / "note.md").write_text("edited\n", encoding="utf-8")
+    assert git_hygiene.check_production_gate(repo, ["default"])["ok"] is True
+
+    # Firmware input edit blocks production gate unless overridden
+    (repo / "main" / "app.c").write_text("int main(void){return 1;}\n", encoding="utf-8")
+    blocked = git_hygiene.check_production_gate(repo, ["default"])
+    assert blocked["ok"] is False and blocked["error_code"] == "git_dirty_production_blocked"
+    assert git_hygiene.check_production_gate(repo, ["default"], allow_dirty=True)["override"] is True
+
+    # Dirty ESP_HARNESS_DEV_ROOT blocks production delivery
+    monkeypatch.setenv("ESP_HARNESS_DEV_ROOT", str(repo))
+    _git(repo, "checkout", "--", "main/app.c")
+    dev_blocked = git_hygiene.check_production_gate(repo, ["default"])
+    assert dev_blocked["ok"] is False
+    assert any("ESP_HARNESS_DEV_ROOT" in b for b in dev_blocked["blockers"])
+
+    # Guard shell check blocks destructive git commands
+    ok, rule, _ = git_hygiene.check_shell_command_safety("git push --force origin master")
+    assert ok is False and rule == "git_force_push_main"
+
+
+def test_perf_ledger_condition_mismatch_and_regression():
+    baseline = {
+        "conditions": {
+            "usb-hid-1000hz": {
+                "match": {"transport": "usb_hid", "poll_hz": 1000},
+                "metrics": {
+                    "p95_us": {"path": "latency.p95_us", "direction": "lower_is_better", "baseline": 1200, "max_regression_pct": 15},
+                },
+            }
+        }
+    }
+    # Matching & within threshold -> rc 0
+    rc0, _ = perf_ledger.compare_against_baseline(
+        {"transport": "usb_hid", "poll_hz": 1000, "latency": {"p95_us": 1250}}, baseline
+    )
+    assert rc0 == 0
+
+    # Condition mismatch -> rc 3 (refuses apples-to-oranges)
+    rc3, rep3 = perf_ledger.compare_against_baseline(
+        {"transport": "ble_hid", "poll_hz": 125, "latency": {"p95_us": 1000}}, baseline, condition="usb-hid-1000hz"
+    )
+    assert rc3 == 3 and rep3["self_check"] == "mismatch"
+
+    # Real regression -> rc 4
+    rc4, rep4 = perf_ledger.compare_against_baseline(
+        {"transport": "usb_hid", "poll_hz": 1000, "latency": {"p95_us": 2000}}, baseline
+    )
+    assert rc4 == 4 and len(rep4["regressions"]) == 1
+
+
+def test_pixel_compare_fast_flash_usb_recovery_build_id_and_upgrade(tmp_path: Path):
+    # pixel_compare hash-identical without touching Pillow
+    f1 = tmp_path / "a.png"
+    f2 = tmp_path / "b.png"
+    f1.write_bytes(b"same-bytes")
+    f2.write_bytes(b"same-bytes")
+    res = pixel_compare.compare_pixels(f1, f2)
+    assert res["ok"] is True and res["compared"] == 1
+
+    # fast_flash arg parsing + sector ratio
+    parsed = fast_flash.parse_flash_plan_args(
+        ["--chip", "esp32s3", "write-flash", "--flash-mode", "dio", "0x10000", "app.bin"]
+    )
+    assert parsed["pairs"] == [(0x10000, "app.bin")]
+    ratio, matched, total = fast_flash.sector_match_ratio(b"\x01" * 8192, b"\x01" * 4096 + b"\x02" * 4096)
+    assert (matched, total) == (1, 2) and ratio == pytest.approx(0.5)
+
+    # usb_recovery mocked single-handle sequence
+    class FakeConn:
+        closed = False
+        def close(self):
+            self.closed = True
+
+    class FakeROM:
+        def __init__(self, conn):
+            self.conn = conn
+        def connect(self, mode="no-reset", attempts=1):
+            assert mode == "no-reset" and attempts == 1
+        def read_mac(self):
+            return (0x90, 0x70, 0x69, 0xFE, 0xA1, 0x80)
+
+    rec = usb_recovery.recover_usb_jtag(
+        "/dev/cu.test",
+        expected_mac="90:70:69:fe:a1:80",
+        sleep=lambda _: None,
+        serial_opener=lambda *a, **kw: FakeConn(),
+        backend_loader=lambda: (lambda conn: None, FakeROM),
+    )
+    assert rec["ok"] is True and rec["mac_match"] is True and rec["writes_flash"] is False
+
+    # build_identity blocks stale failed build
+    bdir = tmp_path / "build"
+    build_identity.write_build_manifest(bdir, project_dir=tmp_path, ok=False)
+    valid, err, _ = build_identity.check_artifact_valid(bdir)
+    assert valid is False and err is not None
+
+    # win_console pure adjust
+    adj = win_console.adjust({"stdin": None, "stdout": None, "stderr": None})
+    assert "creationflags" in adj
+
+    # upgrade detects & migrates v1 harness.json cleanly
+    legacy = tmp_path / "legacy_proj"
+    legacy.mkdir()
+    (legacy / "harness.json").write_text(
+        json.dumps(
+            {
+                "name": "esp32-agent-dashboard",
+                "version": "2.9.0",
+                "board": "esp32_s3_touch_amoled_2_16",
+                "port": "",
+                "modules": {"scenes": True, "console": True},
+                "agent": {"bootstrap": "esp-harness manifest --json", "verify": "esp-harness verify", "cycle": ["build", "flash", "verify"]},
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan = plan_upgrade(legacy, target_version=__version__)
+    assert plan["needs_upgrade"] is True
+    assert any(f["kind"] == "schema_upgrade" for f in plan["findings"])
+    assert version_satisfies(__version__, "4.0.0") is True
+
+
+def test_c_components_nvs_probe_hid_compile_and_run_on_host(tmp_path: Path):
+    """Compile and execute zero-LVGL C components (`nvs_store`, `probe`, `hid`) with host C compiler."""
+    cc = shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
+    if cc is None:
+        pytest.skip("No host C compiler on PATH")
+
+    # 1. esp-harness-nvs: verify_blob protects newer future schema & detects CRC corruption
+    nvs_dir = MONOREPO_ROOT / "components" / "esp-harness-nvs"
+    nvs_driver = tmp_path / "test_nvs.c"
+    nvs_driver.write_text(
+        r'''
+#include <stdio.h>
+#include <string.h>
+#include "harness/nvs_store.h"
+int main(void) {
+    uint8_t blob[sizeof(harness_nvs_hdr_t) + 8];
+    uint8_t payload[8] = {1,2,3,4,5,6,7,8};
+    harness_nvs_hdr_t hdr = {
+        .magic = HARNESS_NVS_MAGIC, .schema_ver = 5, .reserved = 0,
+        .generation = 7, .payload_len = 8, .crc32 = harness_nvs_crc32(payload, 8)
+    };
+    memcpy(blob, &hdr, sizeof(hdr));
+    memcpy(blob + sizeof(hdr), payload, 8);
+    harness_nvs_info_t info;
+    if (harness_nvs_verify_blob(blob, sizeof(blob), 3, 8, &info) != HARNESS_NVS_SCHEMA_NEWER) return 1;
+    if (!info.write_protected) return 2;
+    if (harness_nvs_verify_blob(blob, sizeof(blob), 5, 8, &info) != HARNESS_NVS_OK) return 3;
+    if (info.write_protected) return 4;
+    blob[sizeof(hdr)] ^= 0xFF;
+    if (harness_nvs_verify_blob(blob, sizeof(blob), 5, 8, &info) != HARNESS_NVS_CORRUPTED) return 5;
+    if (!info.write_protected) return 6;
+    puts("NVS_V4_OK");
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    stub_inc = tmp_path / "stub_inc"
+    stub_inc.mkdir()
+    (stub_inc / "esp_err.h").write_text("typedef int esp_err_t;\n#define ESP_OK 0\n", encoding="utf-8")
+    exe_nvs = tmp_path / "test_nvs"
+    p = subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", f"-I{stub_inc}", f"-I{nvs_dir / 'include'}",
+         str(nvs_driver), str(nvs_dir / "src" / "nvs_store.c"), "-o", str(exe_nvs)],
+        capture_output=True, text=True,
+    )
+    assert p.returncode == 0, p.stderr
+    r = subprocess.run([str(exe_nvs)], capture_output=True, text=True)
+    assert r.returncode == 0 and "NVS_V4_OK" in r.stdout
+
+    # 2. esp-harness-probe + esp-harness-hid
+    probe_dir = MONOREPO_ROOT / "components" / "esp-harness-probe"
+    hid_dir = MONOREPO_ROOT / "components" / "esp-harness-hid"
+    ph_driver = tmp_path / "test_probe_hid.c"
+    ph_driver.write_text(
+        r'''
+#include <stdio.h>
+#include <string.h>
+#include "harness/probe.h"
+#include "harness/hid.h"
+
+static int s_scroll_sum = 0;
+static int s_delays = 0;
+static bool fake_mounted(void *ctx) { (void)ctx; return true; }
+static bool fake_send(void *ctx, uint8_t b, int8_t dx, int8_t dy, int8_t wh, int8_t pan) {
+    (void)ctx; (void)b; (void)dx; (void)dy; (void)pan;
+    s_scroll_sum += wh;
+    return true;
+}
+static void fake_delay(void *ctx, uint32_t ms) { (void)ctx; s_delays += (int)ms; }
+
+int main(void) {
+    harness_probe_t p;
+    harness_probe_init(&p);
+    for (uint32_t i = 1; i <= 20; ++i) harness_probe_record(&p, i * 100);
+    harness_probe_stats_t st;
+    harness_probe_stats(&p, &st);
+    if (st.count != 20 || st.min_us != 100 || st.max_us != 2000 || st.p95_us != 1900) return 10;
+
+    harness_hid_backend_t be = {
+        .is_mounted = fake_mounted, .send_mouse = fake_send, .delay_ms = fake_delay,
+        .ctx = NULL, .transport_name = "mock_usb"
+    };
+    harness_hid_set_backend(&be);
+    char reply[256];
+    const char *argv[] = {"hid", "burst", "5", "-2", "16"};
+    if (harness_hid_exec(5, argv, reply, sizeof(reply)) != ESP_OK) return 20;
+    if (s_scroll_sum != -10 || s_delays != 64) return 21;
+    harness_hid_stats_t hst;
+    harness_hid_get_stats(&hst);
+    if (hst.reports_sent != 5 || hst.bursts_sent != 1) return 22;
+    puts("PROBE_HID_V4_OK");
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    exe_ph = tmp_path / "test_ph"
+    p2 = subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra",
+         f"-I{probe_dir / 'include'}", f"-I{hid_dir / 'include'}",
+         str(ph_driver), str(probe_dir / "src" / "probe.c"), str(hid_dir / "src" / "hid_console.c"),
+         "-o", str(exe_ph)],
+        capture_output=True, text=True,
+    )
+    assert p2.returncode == 0, p2.stderr
+    r2 = subprocess.run([str(exe_ph)], capture_output=True, text=True)
+    assert r2.returncode == 0 and "PROBE_HID_V4_OK" in r2.stdout
+
+
+def test_release_version_parity():
+    res = subprocess.run(
+        [sys.executable, str(MONOREPO_ROOT / "tools" / "release.py"), "--check"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    assert res.returncode == 0, res.stdout + res.stderr

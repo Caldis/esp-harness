@@ -1,0 +1,7 @@
+## esp-harness-probe — zero-LVGL microsecond latency probe for ESP-IDF
+version: "4.0.0"
+description: >-
+  Zero-LVGL, host-portable microsecond latency ring statistics and console
+  telemetry commands (`?probe`, `probe reset|mark`).
+dependencies:
+  idf: ">=5.4"

@@ -1,0 +1,29 @@
+{
+  "schema": "esp-harness-board/v2",
+  "id": "esp32_s3_devkitc_dual_usb",
+  "name": "ESP32-S3-DevKitC Dual-USB (UART0 Control + Native USB-OTG HID)",
+  "target": "esp32s3",
+  "flash_size_mb": 8,
+  "psram": {
+    "size_mb": 8,
+    "mode": "oct"
+  },
+  "docs_url": "https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide.html",
+  "capabilities": ["usb-hid", "ble-hid", "ota", "nvs"],
+  "endpoints": {
+    "flash": {
+      "transport": "usb_uart",
+      "note": "Dedicated USB-to-UART0 bridge port (CP210x / CH343)"
+    },
+    "console": {
+      "transport": "usb_uart",
+      "note": "Control console shares UART0 so native USB-OTG stays exclusively dedicated to TinyUSB HID"
+    },
+    "aux": {
+      "usb_otg": {
+        "transport": "usb_otg",
+        "note": "Native ESP32-S3 USB OTG port for TinyUSB HID mouse/scroll/keyboard emulation"
+      }
+    }
+  }
+}

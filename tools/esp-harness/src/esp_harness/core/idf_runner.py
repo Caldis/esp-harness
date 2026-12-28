@@ -21,8 +21,13 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 from pathlib import Path
-from typing import Callable, Iterable
+from typing import Any, Callable, Iterable
+
+from esp_harness.core.win_console import hide_child_consoles
+
+hide_child_consoles()
 
 # Default EIM-generated profile on Windows. Override with ESP_HARNESS_EIM_PROFILE.
 DEFAULT_EIM_PROFILE = Path(r"C:\Espressif\tools\Microsoft.v6.0.1.PowerShell_profile.ps1")
@@ -352,10 +357,16 @@ def run_idf_streaming(
     *,
     project_dir: Path,
     on_line: Callable[[str], None] | None = None,
+    on_stderr: Callable[[str], None] | None = None,
     timeout: float | None = None,
     extra_env: dict[str, str] | None = None,
 ) -> tuple[int, list[str]]:
-    """Like `run_idf` but streams stdout line-by-line. Returns (returncode, all_lines)."""
+    """Like `run_idf` but streams output line-by-line. Returns `(returncode, all_lines)`.
+
+    When `on_stderr` is provided, stdout and stderr are read on independent threads
+    so callers keep clean stdout/stderr separation (instead of merging stderr into
+    stdout). Existing callers that pass only `on_line` retain combined streaming.
+    """
     python_exe = get_python_exe()
     idf_py = get_idf_py()
     env = build_subprocess_env()
@@ -363,6 +374,7 @@ def run_idf_streaming(
         env.update(extra_env)
 
     cmd = [str(python_exe), str(idf_py), *[str(a) for a in args]]
+    split = on_stderr is not None
     proc = subprocess.Popen(
         cmd,
         cwd=str(project_dir),
@@ -371,18 +383,34 @@ def run_idf_streaming(
         encoding="utf-8",
         errors="replace",
         stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
+        stderr=subprocess.PIPE if split else subprocess.STDOUT,
         bufsize=1,
     )
     lines: list[str] = []
-    assert proc.stdout is not None
-    try:
-        for raw in proc.stdout:
+    lock = threading.Lock()
+
+    def _drain(stream: Any, callback: Callable[[str], None] | None) -> None:
+        if stream is None:
+            return
+        for raw in stream:
             line = raw.rstrip("\r\n")
-            lines.append(line)
-            if on_line is not None:
-                on_line(line)
-        proc.wait(timeout=timeout)
+            with lock:
+                lines.append(line)
+            if callback is not None:
+                callback(line)
+
+    try:
+        if split:
+            t_out = threading.Thread(target=_drain, args=(proc.stdout, on_line), daemon=True)
+            t_err = threading.Thread(target=_drain, args=(proc.stderr, on_stderr), daemon=True)
+            t_out.start()
+            t_err.start()
+            proc.wait(timeout=timeout)
+            t_out.join(timeout=5.0)
+            t_err.join(timeout=5.0)
+        else:
+            _drain(proc.stdout, on_line)
+            proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired:
         proc.kill()
         raise

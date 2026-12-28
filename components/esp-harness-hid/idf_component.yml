@@ -1,0 +1,7 @@
+## esp-harness-hid — zero-LVGL transport-agnostic HID stimulus console harness
+version: "4.0.0"
+description: >-
+  Zero-LVGL, host-testable USB/BLE HID mouse, wheel, click, and deterministic
+  burst command harness over esp-harness-console.
+dependencies:
+  idf: ">=5.4"

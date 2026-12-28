@@ -6,6 +6,43 @@ Repo-level milestones. Per-artifact changelogs live in:
 - [`tools/esp-harness/CHANGELOG.md`](./tools/esp-harness/CHANGELOG.md) (toolkit history; preserved from `esp32-harness-toolkit`)
 - [`examples/aurora/CHANGELOG.md`](./examples/aurora/CHANGELOG.md) (Aurora demo history)
 
+## [4.0.0] — 2026-12-28 (Business-Agnostic Microkernel + Pluggable Hardware Asset Ecosystem)
+
+Full architectural upgrade making `esp-harness` strictly domain- and UI-agnostic
+so both headless hardware-in-the-loop projects (e.g. `esp32-mos-mouse-test`) and
+multi-role display/bridge projects (`esp32-vehicle-dashboard`, `esp32-agent-dashboard`)
+share one rock-solid core without cross-project leakage:
+
+- **Zero-UI Microkernel**: Core Python dependency reduced to `pyserial` only; `Pillow`
+  moved to optional extra `esp-harness[display]`. `esp-harness create --profile headless`
+  generates zero-LVGL, zero-Pillow firmware + pytest smoke suites.
+- **Dynamic Plugin Architecture** (`esp_harness.core.plugins` + `esp-harness plugin`):
+  Built-in capability plugins (`display-lvgl`, `audio`, `usb-hid`, `can-bus`, `bench-perf`),
+  third-party `esp_harness.plugins` entry points, and zero-install local directory plugins
+  (`plugin.json` + `plugin.py`). `manifest --json` v2 separates `active_commands` from
+  inactive plugins; invoking a disabled plugin command fails with exit code 13 and
+  exact enablement remediation.
+- **Reusable Board Pack Ecosystem** (`boards/` + `esp-harness board list|show|probe|scaffold`):
+  Shipped 5 verified v2 Board Packs (`esp32_s3_touch_amoled_2_16`, `waveshare_amoled_1_75_b`,
+  `waveshare_lcd_1_85c_v2`, `waveshare_s3_zero`, `esp32_s3_devkitc_dual_usb`) with
+  multi-endpoint topology (`flash`, `console`, `aux` USB-OTG/BLE/CAN).
+- **Promoted Battle-Tested Core Tooling**:
+  - `fast_flash`: single-session atomic esptool flasher with ROM MAC/Flash gates, 2-stage
+    hardware MD5 skip, 4 KiB sector-delta diff (`no_diff_verify=False`), and in-session otadata check.
+  - `device_claim` + upgraded TTL `board_lock` + multi-endpoint `hardware_registry` + `firmware_parity`.
+  - `usb_recovery`: single-handle software USB-Serial-JTAG ROM recovery & MAC verification.
+  - `git_hygiene`: offline config-driven production delivery gate (blocks dirty role inputs,
+    unpushed/behind branches, and uncommitted `ESP_HARNESS_DEV_ROOT`) + Stop/SessionStart/PreTool hooks.
+  - `build_identity`, `perf_ledger`, `pixel_compare`, `win_console`, split-stream `idf_runner`,
+    pluggable `verify` (`command`/`pytest`/`console-assert`/`visual-golden`/plugin verifiers),
+    and `pytest11` fixtures (`harness_config`, `harness_port`, `harness_session`, `harness_ledger`).
+- **New & Enhanced Zero-LVGL C Components**:
+  - `esp-harness-nvs` v4.0.0: non-destructive newer-schema write-protection + readback verification.
+  - `esp-harness-probe` v4.0.0: microsecond latency ring statistics & `?probe`/`probe` commands.
+  - `esp-harness-hid` v4.0.0: transport-agnostic USB/BLE HID mouse/scroll/click/burst stimulus harness.
+- **Painless Multi-Repo Versioning**: `esp-harness upgrade --check|--dry-run|--apply`,
+  cross-platform `tools/release.py --check|--bump|--run-gates`, and `docs/migrations/v3-to-v4.md`.
+
 ## [Unreleased]
 
 Surfaced by `esp32-agent-dashboard` as the first real consuming-project

@@ -1,8 +1,4 @@
-"""`esp-harness cycle` — execute the full build-flash-verify loop.
-
-Reads agent.cycle from harness.json and runs each step in sequence.
-One command for the agent's entire iteration loop.
-"""
+"""`esp-harness cycle` — execute the project's configured build/flash/verify/hygiene loop."""
 from __future__ import annotations
 
 import argparse
@@ -41,14 +37,25 @@ class _SilentOutput(Output):
 def add_subparser(sub, add_common_flags) -> None:
     p = sub.add_parser(
         "cycle",
-        help="Run the full build-flash-verify loop.",
+        help="Run the project's configured agent.cycle loop (build / flash / verify / git-hygiene).",
         description="Execute each step in harness.json agent.cycle sequentially.",
     )
     p.add_argument("--project", type=Path, default=None, help="Project directory (default: walk up for harness.json)")
     p.add_argument("--port", default=None, help="Override serial port (default: hardware.local.json / harness.json / auto)")
-    p.add_argument("--size", type=int, default=None, help="Verify capture width (default: harness.json screen_size)")
+    p.add_argument("--size", type=int, default=None, help="Verify capture width (visual-golden only)")
     p.add_argument("--baud", type=int, default=460800, help="Flash baud rate (default: 460800)")
     add_common_flags(p)
+
+
+def _needs_device_port(steps: list[str], cfg) -> bool:
+    if "flash" in steps:
+        return True
+    if "verify" in steps:
+        vtype = str((cfg.verify or {}).get("type", ""))
+        if vtype in ("command", "pytest"):
+            return False
+        return True
+    return False
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
@@ -65,7 +72,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
 
     port_override = getattr(args, "port", None)
     resolved_port = port_override
-    if any(s in ("flash", "verify") for s in steps):
+    if _needs_device_port(steps, cfg):
         resolved_port, pcode = resolve_port(
             port_override,
             config_port=cfg.port or None,
@@ -118,7 +125,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
             return code
 
     output.success(
-        {"steps": results, "port": resolved_port, "size": size},
+        {"steps": results, "port": resolved_port, "size": size, "profile": cfg.profile},
         human="Cycle complete: " + " -> ".join(str(s["step"]) for s in results),
     )
     return OK
@@ -135,7 +142,6 @@ def _run_step(
     baud: int,
     quiet: bool,
 ) -> int:
-    """Dispatch a single cycle step by name."""
     if name == "build":
         from esp_harness.commands import build as cmd_build
         ba = argparse.Namespace(
@@ -152,15 +158,21 @@ def _run_step(
             project=str(cfg.config_path),
             port=port,
             baud=baud,
+            profile="development",
+            allow_dirty_production=False,
+            quiet=quiet,
             json=False,
             verbose=getattr(args, "verbose", False),
-            quiet=quiet,
         )
         return cmd_flash.run(fa, sub_out)
 
     if name == "verify":
         from esp_harness.commands import verify as cmd_verify
         va = argparse.Namespace(
+            project=cfg.config_path,
+            verifier=None,
+            cmd=None,
+            expect=None,
             port=port,
             out=str(cfg.config_path / ".harness" / "latest.png"),
             golden=None,
@@ -172,5 +184,21 @@ def _run_step(
             verbose=getattr(args, "verbose", False),
         )
         return cmd_verify.run(va, sub_out)
+
+    if name == "git-hygiene":
+        from esp_harness.commands import git_hygiene as cmd_gh
+        ga = argparse.Namespace(
+            project=cfg.config_path,
+            strict=True,
+            production_gate=False,
+            roles="default",
+            allow_dirty_production=False,
+            hook_stop=False,
+            hook_session_start=False,
+            guard_cmd=None,
+            json=False,
+            verbose=getattr(args, "verbose", False),
+        )
+        return cmd_gh.run(ga, sub_out)
 
     return CYCLE_FAILED

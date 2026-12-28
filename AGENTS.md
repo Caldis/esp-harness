@@ -1,40 +1,42 @@
-# AGENTS.md — esp-harness
+# AGENTS.md — esp-harness (v4.0.0)
 
-`esp-harness` is the reusable ESP-IDF foundation (C components, board BSPs, and host Python CLI/library) shared by upper-layer ESP32 projects (`esp32-agent-dashboard`, `esp32-vehicle-dashboard`, and future devices).
+`esp-harness` is a business-agnostic, AI-driven hardware-in-the-loop foundation (zero-UI microkernel, pluggable hardware capability plugins, reusable Board Packs, C components, and host Python CLI/pytest runtime) shared across headless and display ESP32 projects (`esp32-mos-mouse-test`, `esp32-vehicle-dashboard`, `esp32-agent-dashboard`, and future devices).
 
 ## Repository Layout
 
-- `components/esp-harness-console/` — Zero-LVGL line-protocol console (`OK:` / `ERR:` / `EVT:` + `<TAG>_BEGIN/END` payloads, G-7 single-source tokenizer `harness/console_tokenize.h`, queued `ESP_LOG` ring buffer `harness/console_log_buffer.h`, checked USB-Serial/JTAG or UART TX via Kconfig, raw binary stream handoff).
-- `components/esp-harness-ui/` — LVGL 9 UI harness built on `esp-harness-console` (scene framework, toast/progress overlays, `?stat`/`?dump`/`scene`/`tap`/`swipe`, `apple_ease`, `spring`, `ui_motion`, pure `?perf`).
+- `components/esp-harness-console/` — Zero-LVGL line-protocol console (`OK:` / `ERR:` / `EVT:` + `<TAG>_BEGIN/END` payloads, single-source tokenizer `harness/console_tokenize.h`, queued `ESP_LOG` ring buffer, raw binary stream handoff).
+- `components/esp-harness-nvs/` — Zero-LVGL versioned CRC32 + generation CAS NVS store with non-destructive write-protection and readback verification (`harness/nvs_store.h`).
+- `components/esp-harness-ota/` — Zero-LVGL dual-slot USB raw-stream OTA receiver (`harness/fw_update.h`).
+- `components/esp-harness-probe/` — Zero-LVGL microsecond latency ring statistics & console telemetry (`harness/probe.h`).
+- `components/esp-harness-hid/` — Zero-LVGL transport-agnostic USB/BLE HID mouse, wheel, click, and burst stimulus harness (`harness/hid.h`).
+- `components/esp-harness-util/` — Zero-LVGL zero-malloc utilities (`harness/tiny_json.h`).
+- `components/esp-harness-ui/` — Optional LVGL 9 UI layer (`display-lvgl` plugin: scene framework, overlays, `?stat`/`?dump`/`tap`/`swipe`, `apple_ease`, `spring`, `ui_motion`).
 - `components/esp-harness-core/` — Compatibility meta-component requiring `esp-harness-console` + `esp-harness-ui`.
-- `components/esp-harness-util/` — Zero-LVGL utilities (`harness/tiny_json.h`).
-- `components/esp-harness-ota/` — Optional zero-LVGL dual-slot USB OTA receiver (`harness/fw_update.h`, `harness/fw_update_console.h`).
-- `components/esp-harness-nvs/` — Optional zero-LVGL versioned CRC32 + generation CAS NVS blob store (`harness/nvs_store.h`).
-- `boards/esp32_s3_touch_amoled_2_16/` — Waveshare 2.16" AMOLED BSP (`board.json`, `bsp/rtc.h` PCF85063A, `bsp/pmu.h` AXP2101).
+- `boards/` — Reusable self-contained Board Packs (`board.json` v2 + `sdkconfig.board` + optional BSP): `esp32_s3_touch_amoled_2_16`, `waveshare_amoled_1_75_b`, `waveshare_lcd_1_85c_v2`, `waveshare_s3_zero`, `esp32_s3_devkitc_dual_usb`.
 - `sim-base/` — Board-agnostic host simulator stubs (`mock_bsp.{h,c}` + ESP-IDF header shims).
-- `tools/esp-harness/` — Host Python CLI & importable library (`esp_harness`).
+- `tools/esp-harness/` — Host Python microkernel CLI, plugin engine (`esp_harness.plugins`), pytest fixtures (`pytest11`), and importable library (`esp_harness`).
+- `tools/release.py` — Cross-platform single-source version parity checker and release gate runner.
 
 ## Non-Negotiable Engineering Rules
 
-1. **LVGL 9 locking**: Every LVGL API call (including `lv_async_call`, which mutates the global timer list) from non-LVGL tasks MUST hold `bsp_display_lock((uint32_t)-1)` and release it BEFORE blocking on any semaphore/I/O.
-2. **Zero-LVGL boundary**: Never introduce `lvgl` or board BSP headers into `esp-harness-console`, `esp-harness-util`, `esp-harness-ota`, or `esp-harness-nvs`. Headless and vehicle targets consume them directly.
-3. **Single-source tokenizer**: `components/esp-harness-console/include/harness/console_tokenize.h` and `tools/esp-harness/src/esp_harness/core/parser.py` MUST stay 1:1. Always verify with `pytest tools/esp-harness/tests/test_c_tokenizer_parity.py`.
-4. **Serial safety**: Always open ports via `esp_harness.core.serial_io.open_serial()` (sets `dtr=False, rts=False` before `open()` so USB-Serial/JTAG never resets the chip). Resolve ports via `esp_harness.core.ports.resolve_port()` (CLI `--port` → `hardware.local.json` → `harness.json` → auto). Never hardcode `COM9` or Windows drive paths in reusable code.
-5. **CLI & manifest parity**: Every CLI subcommand registered in `cli.py` MUST have an entry in `TOOLKIT_COMMANDS` (`tools/esp-harness/src/esp_harness/commands/manifest.py`). `--json` mode must emit exactly one valid JSON document on stdout.
+1. **Zero-UI microkernel**: Core Python dependencies stay strictly `pyserial` only (no mandatory `Pillow`, LVGL, or display assumptions). Headless projects (`--profile headless`) must work without `Pillow` or LVGL.
+2. **Zero-LVGL C boundary**: Never introduce `lvgl` or board BSP headers into `esp-harness-console`, `esp-harness-util`, `esp-harness-ota`, `esp-harness-nvs`, `esp-harness-probe`, or `esp-harness-hid`.
+3. **LVGL 9 locking**: Every LVGL API call (including `lv_async_call`) from non-LVGL tasks in `esp-harness-ui` MUST hold `bsp_display_lock((uint32_t)-1)` and release before blocking on any semaphore/I/O.
+4. **Single-source tokenizer**: `components/esp-harness-console/include/harness/console_tokenize.h` and `tools/esp-harness/src/esp_harness/core/parser.py` MUST stay 1:1 (`pytest tools/esp-harness/tests/test_c_tokenizer_parity.py`).
+5. **Serial & flash safety**: Always open ports via `esp_harness.core.serial_io.open_serial()` (`dtr=False, rts=False` before `open()`). Resolve ports via `esp_harness.core.ports.resolve_port()` with dynamic MAC/serial matching. Never hardcode `COM9` or Windows drive paths.
+6. **CLI, plugin & manifest parity**: Every CLI subcommand registered in `cli.py` or a built-in plugin MUST appear in `TOOLKIT_COMMANDS` (`commands/manifest.py`). Verify with `check_manifest.py`.
+7. **Single-source versioning**: Run `python tools/release.py --check` before tagging so `pyproject.toml`, every `components/*/idf_component.yml`, and `README.md` match.
 
 ## Quality Gates (Run Before Every Commit)
 
-```powershell
-cd tools/esp-harness
-.\.venv\Scripts\python.exe check_manifest.py
-.\.venv\Scripts\ruff.exe check src tests
-.\.venv\Scripts\mypy.exe src/esp_harness
-cd ../..
-.\tools\esp-harness\.venv\Scripts\python.exe -m pytest -q
+```bash
+python tools/release.py --check --run-gates
 ```
 
-## Bootstrapping a New ESP32 Consumer Project
+## Bootstrapping Consumer Projects
 
-- Display + LVGL app: `REQUIRES esp-harness-core esp-harness-util <board_bsp>` (or `esp-harness create <name>`).
-- Headless / custom-renderer app (e.g. vehicle telemetry): `REQUIRES esp-harness-console esp-harness-ota esp-harness-nvs`.
-- Put machine-local COM ports/MACs in gitignored `hardware.local.json`; keep `harness.json` portable.
+- Headless / HID / CAN / test-fixture project: `esp-harness create <name> --profile headless --board esp32_s3_devkitc_dual_usb --caps usb-hid`
+- Display + LVGL app: `esp-harness create <name> --profile display --board waveshare_amoled_1_75_b`
+- Add new board hardware: `esp-harness board probe` -> `esp-harness board scaffold <board-id>`
+- Add new capability plugin: `esp-harness plugin scaffold <cap-id> --register`
+- Upgrade an existing consumer repo: `esp-harness upgrade --check` -> `esp-harness upgrade --apply`

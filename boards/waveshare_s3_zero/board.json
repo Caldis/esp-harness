@@ -1,0 +1,17 @@
+{
+  "schema": "esp-harness-board/v2",
+  "id": "waveshare_s3_zero",
+  "name": "Waveshare ESP32-S3-Zero (Headless)",
+  "target": "esp32s3",
+  "flash_size_mb": 4,
+  "psram": {
+    "size_mb": 2,
+    "mode": "quad"
+  },
+  "docs_url": "https://www.waveshare.net/wiki/ESP32-S3-Zero",
+  "capabilities": ["can-bus", "ble-hid", "ota", "nvs"],
+  "endpoints": {
+    "flash": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" },
+    "console": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" }
+  }
+}

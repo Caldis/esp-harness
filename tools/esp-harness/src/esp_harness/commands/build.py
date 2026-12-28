@@ -12,7 +12,7 @@ import re
 import time
 from pathlib import Path
 
-from esp_harness.core import idf_runner, patches, sdkconfig_guard
+from esp_harness.core import build_identity, idf_runner, patches, sdkconfig_guard
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import BUILD_FAILED, OK, PROJECT_NOT_FOUND
 from esp_harness.output import Output
@@ -225,6 +225,14 @@ def run(args: argparse.Namespace, output: Output) -> int:
                 elf_path=Path(artifacts["elf"]) if artifacts.get("elf") else None,
                 bin_path=Path(artifacts["bin"]) if artifacts.get("bin") else None,
             )
+            build_identity.write_build_manifest(
+                project / "build",
+                project_dir=project,
+                board=cfg.board if cfg else "",
+                ok=True,
+                elf_path=Path(artifacts["elf"]) if artifacts.get("elf") else None,
+                bin_path=Path(artifacts["bin"]) if artifacts.get("bin") else None,
+            )
         except Exception:
             pass
         payload = {
@@ -237,6 +245,16 @@ def run(args: argparse.Namespace, output: Output) -> int:
         output.success(payload, human=f"build OK in {elapsed_ms/1000:.1f}s "
                                        f"({len(warnings)} warnings)")
         return OK
+
+    try:
+        build_identity.write_build_manifest(
+            project / "build",
+            project_dir=project,
+            board=cfg.board if cfg else "",
+            ok=False,
+        )
+    except Exception:
+        pass
 
     output.failure(
         exit_code=BUILD_FAILED,

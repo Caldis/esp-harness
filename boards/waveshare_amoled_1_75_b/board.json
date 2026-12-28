@@ -1,0 +1,32 @@
+{
+  "schema": "esp-harness-board/v2",
+  "id": "waveshare_amoled_1_75_b",
+  "name": "Waveshare ESP32-S3-Touch-AMOLED-1.75-B",
+  "target": "esp32s3",
+  "flash_size_mb": 16,
+  "psram": {
+    "size_mb": 8,
+    "mode": "oct"
+  },
+  "docs_url": "https://docs.waveshare.net/ESP32-S3-Touch-AMOLED-1.75/",
+  "capabilities": ["display-lvgl", "touch", "imu", "pmu", "ota", "nvs"],
+  "endpoints": {
+    "flash": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" },
+    "console": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" }
+  },
+  "display": {
+    "controller": "CO5300",
+    "bus": "qspi",
+    "width": 466,
+    "height": 466,
+    "shape": "round",
+    "color_format": "RGB565LE"
+  },
+  "i2c_bus": {
+    "devices": {
+      "pmu": { "chip": "AXP2101", "addr": "0x34" },
+      "touch": { "chip": "CST9217", "addr": "0x5A" },
+      "imu": { "chip": "QMI8658", "addr": "0x6B" }
+    }
+  }
+}

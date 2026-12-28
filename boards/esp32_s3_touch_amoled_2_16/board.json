@@ -1,5 +1,5 @@
 {
-  "schema": "esp-harness-board/v1",
+  "schema": "esp-harness-board/v2",
   "id": "esp32_s3_touch_amoled_2_16",
   "name": "Waveshare ESP32-S3-Touch-AMOLED-2.16",
   "target": "esp32s3",
@@ -8,10 +8,16 @@
     "size_mb": 8,
     "mode": "oct"
   },
+  "docs_url": "https://www.waveshare.net/wiki/ESP32-S3-Touch-AMOLED-2.16",
+  "capabilities": ["display-lvgl", "touch", "imu", "pmu", "rtc", "audio", "buttons"],
   "console": {
     "transport": "usb_serial_jtag",
     "vid": "0x303A",
     "pid": "0x1001"
+  },
+  "endpoints": {
+    "flash": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" },
+    "console": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" }
   },
   "display": {
     "controller": "CO5300",

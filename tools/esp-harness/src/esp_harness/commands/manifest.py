@@ -1,251 +1,232 @@
-"""`esp-harness manifest` — single-shot capability discovery.
-
-Run this at the start of every new AI session to learn what the toolkit
-and the connected device can do, without grepping source code. Returns
-a JSON document covering:
-
-  - CLI subcommands available on the toolkit side (this binary)
-  - Firmware console commands registered on the device side
-  - Scenes registered in the showcase firmware
-
-Convention (enforced by AGENT.md, see toolkit/AGENT.md "Bootstrap"):
-
-    NEW AI SESSION:
-        1. esp-harness manifest --json       # learn everything
-        2. read AGENT.md "Gotchas" section   # the irreducible prose
-
-    If a capability isn't in manifest, it doesn't exist (or it's a bug
-    that the new capability didn't register itself). Don't grep source.
-
-This command itself is fully self-describing (see TOOLKIT_COMMANDS below)
-so a freshly-spawned AI can recurse one level deep just by parsing our
-own output.
-"""
-
+"""`esp-harness manifest` — single-shot capability discovery across core, plugins, boards, and device."""
 from __future__ import annotations
 
 import argparse
 import json
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
 
 from esp_harness import __version__
-from esp_harness.core import ports as ports_mod
-from esp_harness.core.config import load_config
+from esp_harness.core import board_packs, plugins as plugins_mod, ports as ports_mod
+from esp_harness.core.config import PLUGIN_API_VERSION, load_config
 from esp_harness.core.console_session import ConsoleSession
-from esp_harness.exit_codes import (
-    AMBIGUOUS_DEVICE,
-    NO_DEVICE,
-    OK,
-)
+from esp_harness.exit_codes import AMBIGUOUS_DEVICE, NO_DEVICE, OK
 from esp_harness.output import Output
 
+MANIFEST_SCHEMA = "esp-harness-manifest/v2"
 
-# ---------------------------------------------------------------------------
-# Toolkit-side manifest. Each entry is a static description of one CLI
-# subcommand. Kept here (single source of truth) rather than scattered as
-# `MANIFEST` constants across each command module — having them centralised
-# means a new session can see everything in one read.
-#
-# When a new subcommand is added, append it here. The CI/lint script in
-# `tools/check_manifest.py` (created alongside) verifies every CLI
-# subcommand has a manifest entry.
-# ---------------------------------------------------------------------------
-
-TOOLKIT_COMMANDS: list[dict[str, object]] = [
+CORE_COMMANDS: list[dict[str, Any]] = [
     {
         "name": "port",
         "summary": "Enumerate or pick the ESP32 serial port.",
         "args": ["[list|pick]"],
         "exit_codes": [0, 10, 12],
+        "layer": "core",
     },
     {
         "name": "build",
-        "summary": "Run `idf.py build` via the toolkit's IDF env wrapper.",
+        "summary": "Run `idf.py build` via the toolkit's IDF env wrapper with provenance tracking.",
         "args": ["--project DIR"],
         "exit_codes": [0, 20, 100],
+        "layer": "core",
     },
     {
         "name": "flash",
-        "summary": "Flash the firmware after build.",
-        "args": ["--project DIR", "[--port COM9]"],
-        "exit_codes": [0, 10, 11, 30],
+        "summary": "Flash firmware with git-hygiene production gate and stale-artifact checks.",
+        "args": ["--project DIR", "[--port PORT]", "[--profile development|production]"],
+        "exit_codes": [0, 3, 10, 11, 30],
+        "layer": "core",
     },
     {
         "name": "monitor",
         "summary": "Capture serial output for N seconds.",
-        "args": ["[--seconds N]", "[--until REGEX]", "[--port COM9]"],
+        "args": ["[--seconds N]", "[--until REGEX]", "[--port PORT]"],
         "exit_codes": [0, 10, 11, 40],
+        "layer": "core",
     },
     {
         "name": "run",
         "summary": "build + flash + monitor in one go.",
         "args": ["--project DIR", "[--seconds N]", "[--until REGEX]"],
         "exit_codes": [0, 10, 20, 30, 40],
-    },
-    {
-        "name": "tap",
-        "summary": "Synthesise a touch tap via the firmware's `tap` command.",
-        "args": ["[--at X,Y]", "[--count N]"],
-        "exit_codes": [0, 10, 11],
-    },
-    {
-        "name": "screenshot",
-        "summary": "Pull a downsampled framebuffer PNG via the `?dump` command.",
-        "args": ["--out PATH.png", "[--size N]"],
-        "exit_codes": [0, 10, 11],
-    },
-    {
-        "name": "audio",
-        "summary": "Speaker/mic/loopback subcommands. Volume is host-capped at 30%.",
-        "args": ["tone FREQ [MS [--vol N]]",
-                 "mic [MS]",
-                 "loopback [MS]",
-                 "vol [N]",
-                 "diag [--force]"],
-        "exit_codes": [0, 10, 11],
-        "notes": "Hearing-safety cap: --vol > 30 silently clamped. Use the GUI BOOT/USER buttons in Scene XII for louder.",
+        "layer": "core",
     },
     {
         "name": "console",
         "summary": "Generic command channel. Send any console line, get OK/ERR + JSON.",
         "args": ["--cmd 'STRING' | --repl", "[--payload TAG]", "[--timeout SECS]", "[--raw]"],
         "exit_codes": [0, 10, 11],
-        "notes": "Use --payload TAG for commands that emit TAG_BEGIN/TAG_END blocks (`?help json` → HELP, `scene list` → SCENES, `?dump` → DUMP). --repl drops into an interactive prompt with slash commands (/quit /help /clear /payload TAG /raw /timeout SECS).",
+        "layer": "core",
     },
     {
         "name": "manifest",
-        "summary": "Print this manifest (toolkit + device + scenes) as one JSON.",
-        "args": ["[--no-device]"],
+        "summary": "Dump core + active plugins + board packs + device capabilities as one JSON.",
+        "args": ["[--no-device]", "[--project DIR]"],
         "exit_codes": [0, 10],
-        "notes": "Run me first in every new AI session.",
+        "layer": "core",
+        "notes": "Run first in every new AI session.",
     },
     {
         "name": "create",
-        "summary": "Scaffold a new project with harness.json.",
-        "args": ["<name>", "[--board BOARD]", "[--port PORT]"],
+        "summary": "Scaffold a headless, display, or multi-role project with harness.json v2.",
+        "args": ["<name>", "[--profile headless|display|multi-role]", "[--board BOARD]", "[--caps CAPS]"],
         "exit_codes": [0, 1],
+        "layer": "core",
     },
     {
         "name": "cycle",
-        "summary": "Execute the full build-flash-verify loop from harness.json.",
-        "args": ["[--project DIR]", "[--port PORT]", "[--size N]"],
+        "summary": "Execute the full loop declared in harness.json agent.cycle.",
+        "args": ["[--project DIR]", "[--port PORT]"],
         "exit_codes": [0, 10, 12, 20, 30, 50, 51],
+        "layer": "core",
     },
     {
         "name": "verify",
-        "summary": "Screenshot device and report pass/fail.",
-        "args": ["[--port PORT]", "[--out PATH]"],
+        "summary": "Run pluggable verifier (command, console-assert, visual-golden, or plugin verifier).",
+        "args": ["[--verifier NAME]", "[--cmd CMD]", "[--port PORT]"],
         "exit_codes": [0, 10, 50],
+        "layer": "core",
+    },
+    {
+        "name": "board",
+        "summary": "Manage reusable Board Packs (list / show / probe / scaffold).",
+        "args": ["list | show <id> | probe [--register ID] | scaffold <id>"],
+        "exit_codes": [0, 1, 2, 10],
+        "layer": "core",
+    },
+    {
+        "name": "plugin",
+        "summary": "Manage hardware capability plugins (list / enable / disable / scaffold).",
+        "args": ["list | enable <id> | disable <id> | scaffold <id> [--register]"],
+        "exit_codes": [0, 1, 2, 21],
+        "layer": "core",
+    },
+    {
+        "name": "devices",
+        "summary": "Manage machine-wide device claims, local bindings, and firmware parity.",
+        "args": ["list | claims | claim <id> --holder H --reason R | release <id>"],
+        "exit_codes": [0, 2, 14],
+        "layer": "core",
+    },
+    {
+        "name": "recover",
+        "summary": "Software USB-Serial-JTAG ROM recovery and chip MAC check (zero flash writes).",
+        "args": ["[--port PORT]", "[--expected-mac MAC]"],
+        "exit_codes": [0, 1, 10],
+        "layer": "core",
+    },
+    {
+        "name": "git-hygiene",
+        "summary": "Config-driven git cleanliness check, production gate, and agent hook emitter.",
+        "args": ["[--strict]", "[--production-gate --roles R]", "[--hook-stop]", "[--guard-cmd CMD]"],
+        "exit_codes": [0, 3],
+        "layer": "core",
+    },
+    {
+        "name": "upgrade",
+        "summary": "Audit or migrate a consumer project's harness.json and version pins.",
+        "args": ["[--check | --dry-run | --apply]", "[--project DIR]", "[--to VER]"],
+        "exit_codes": [0, 21, 60],
+        "layer": "core",
     },
     {
         "name": "add",
-        "summary": "Add a module to the project (creates files + updates harness.json).",
+        "summary": "Add a scaffold module to the project.",
         "args": ["<module>"],
         "exit_codes": [0, 1, 21],
+        "layer": "core",
     },
     {
         "name": "remove",
-        "summary": "Remove a module from the project.",
+        "summary": "Remove a scaffold module from the project.",
         "args": ["<module>"],
         "exit_codes": [0, 1, 21],
+        "layer": "core",
     },
     {
         "name": "list-modules",
-        "summary": "Show available modules and their install status.",
+        "summary": "Show available scaffold modules and their install status.",
         "args": [],
         "exit_codes": [0],
+        "layer": "core",
     },
     {
         "name": "backtrace",
         "summary": "Capture panic backtrace from serial / stdin and run addr2line.",
         "args": ["--monitor SECONDS | --stdin", "[--project DIR]", "[--elf PATH]"],
         "exit_codes": [0, 10, 11],
-        "notes": "Use --monitor to actively capture; --stdin to decode an already-saved log.",
-    },
-    {
-        "name": "bench",
-        "summary": "Standardised performance snapshot (fps, heap, audio loopback, BLE rate, SD speed, sensor noise).",
-        "args": ["[--quick]", "[--out PATH.json]", "[--baseline]", "[--compare]"],
-        "exit_codes": [0, 1, 10, 11],
-        "notes": ("Diff snapshots across firmware versions to spot regressions. "
-                  "--baseline saves the current run as the PROJECT's baseline "
-                  "at <project>/.esp-harness/baseline.json (override with "
-                  "--baseline-path). --compare diffs current vs that baseline "
-                  "and exits 1 on threshold breach. Framework no longer ships "
-                  "any consumer's perf numbers."),
+        "layer": "core",
     },
     {
         "name": "test",
-        "summary": "Run pytest tools/tests — toolkit integration test suite.",
+        "summary": "Run pytest toolkit integration suite.",
         "args": ["[-k KEYWORD]", "[--verbose-pytest]"],
         "exit_codes": [0, 1],
-        "notes": "Three integration tests today: doctor health, manifest completeness, sim diff regression. Auto-skips if prerequisites (sim binary, sibling repo) missing.",
+        "layer": "core",
     },
     {
         "name": "doctor",
-        "summary": "Probe toolkit + build-chain dependencies and report status.",
-        "args": [],
+        "summary": "Cross-platform, plugin-aware environment & version-pin health check.",
+        "args": ["[--project DIR]"],
         "exit_codes": [0, 1],
-        "notes": "Checks ESP-IDF / cmake / Pillow / pyserial / MinGW gcc / SDL2 / serial port / sibling showcase repo. Required vs optional distinction in the report. JSON mode for AI consumption.",
+        "layer": "core",
     },
     {
         "name": "new",
-        "summary": "Scaffold a new ESP-IDF + LVGL project consuming esp-harness-core.",
-        "args": ["<name>", "[--component-source vendor|link|depend]", "[--harness-root DIR]"],
+        "summary": "(compat) Scaffold an ESP-IDF + LVGL project.",
+        "args": ["<name>", "[--component-source vendor|link|depend]"],
         "exit_codes": [0, 1],
-        "notes": "Generates main/<name>_main.c + scene_hello.c + CMakeLists + AGENTS.md + sdkconfig.defaults. Three vendoring modes: vendor (default, self-contained copy), link (sibling EXTRA_COMPONENT_DIRS), depend (idf_component.yml registry).",
+        "layer": "core",
     },
     {
         "name": "init",
-        "summary": "(deprecated alias for `new`) Scaffold a new ESP-IDF + LVGL project.",
-        "args": ["<name>", "[--harness-dir DIR]"],
+        "summary": "(deprecated alias for `new`) Scaffold an ESP-IDF + LVGL project.",
+        "args": ["<name>"],
         "exit_codes": [0, 1],
-        "notes": "Pre-v1.5 alias kept for muscle memory. Forwards to `new` semantics with the legacy sibling-repo default. New code should use `new` directly.",
-    },
-    {
-        "name": "sim",
-        "summary": "Drive the host LVGL simulator (snapshot / diff / update-golden).",
-        "args": [
-            "snapshot --scene N --out PATH.bmp [--ms MS]",
-            "diff --scenes a,b,c [--golden DIR] [--threshold 0.01] [--pixel-tol 8]",
-            "update-golden --scenes a,b,c [--golden DIR]",
-            "record --scene N --frames F --interval MS --out DIR [--settle MS]",
-            "[--bin PATH]", "[--project DIR]",
-        ],
-        "exit_codes": [0, 1, 21],
-        "notes": ("Runs the consumer project's sim binary headlessly. "
-                  "snapshot writes one BMP. diff compares N scenes against "
-                  "<project>/sim/golden/, exits 1 on regression. update-golden "
-                  "refreshes baseline after intentional UI changes. Scene names "
-                  "and indices come from <project>/sim/scenes.json (each consumer "
-                  "ships their own); the framework no longer hardcodes any "
-                  "consumer's scene list."),
+        "layer": "core",
     },
     {
         "name": "adversarial",
         "summary": "Run adversarial falsify/verify personas against a project or device.",
         "args": ["[--project DIR]", "[--port PORT]"],
         "exit_codes": [0, 1],
+        "layer": "core",
     },
     {
         "name": "check",
         "summary": "Run cross-platform, agent-doc, and optional clang-tidy static checks.",
         "args": ["[--project DIR]", "[--clang-tidy]", "[--max-doc-kb N]"],
         "exit_codes": [0, 1],
+        "layer": "core",
     },
     {
         "name": "clean-harness",
         "summary": "Prune old non-preserved files in .harness/ to stay within quota.",
         "args": ["[--project DIR]", "[--max-mb N]", "[--apply]"],
         "exit_codes": [0],
+        "layer": "core",
     },
 ]
 
 
-# ---------------------------------------------------------------------------
-# Device-side manifest fetching
-# ---------------------------------------------------------------------------
+def build_toolkit_commands(cfg=None) -> list[dict[str, Any]]:
+    """Aggregate core commands + all discovered built-in/installed plugin commands."""
+    out = list(CORE_COMMANDS)
+    seen = {str(c["name"]) for c in out}
+    for plugin in plugins_mod.discover_plugins(cfg):
+        for cmd in plugin.manifest_commands:
+            cname = str(cmd["name"])
+            if cname not in seen:
+                out.append(dict(cmd))
+                seen.add(cname)
+    return out
+
+
+# Static export kept for 1:1 parity with cli.build_parser() and check_manifest.py.
+TOOLKIT_COMMANDS: list[dict[str, Any]] = build_toolkit_commands()
+
 
 @dataclass
 class DeviceManifest:
@@ -255,9 +236,7 @@ class DeviceManifest:
     fetch_error: str | None = None
 
 
-def _fetch_device_manifest(port: str, baud: int, timeout: float) -> DeviceManifest:
-    """Hit two firmware endpoints in one serial open: `?help json` (HELP
-    payload tag) for commands, `scene list` (SCENES tag) for scenes."""
+def _fetch_device_manifest(port: str, baud: int, timeout: float, *, query_scenes: bool = True) -> DeviceManifest:
     dm = DeviceManifest()
     try:
         with ConsoleSession(port, baud=baud) as session:
@@ -269,23 +248,16 @@ def _fetch_device_manifest(port: str, baud: int, timeout: float) -> DeviceManife
                     dm.commands = parsed.get("commands", [])
                 except Exception as e:
                     dm.fetch_error = f"help parse: {e}"
-            r2 = session.send("scene list", timeout=timeout, expect_payload="SCENES")
-            if r2.ok and r2.payload:
-                try:
-                    body = r2.payload.decode("utf-8", errors="replace").strip()
-                    parsed = json.loads(body)
-                    dm.scenes = parsed.get("scenes", [])
-                except Exception as e:
-                    dm.fetch_error = (dm.fetch_error or "") + f" scenes parse: {e}"
-            # Coerce to a real bool — `X and (list or list)` returns the
-            # operand, so without bool() the manifest's
-            # `device.available` field becomes the raw command list (an
-            # 18-element array of dicts). AI agents branching on
-            # `if manifest["device"]["available"]` get a truthy list and
-            # think they have a device even when they don't.
-            dm.fetched_ok = bool(
-                dm.fetch_error is None and (dm.commands or dm.scenes)
-            )
+            if query_scenes:
+                r2 = session.send("scene list", timeout=timeout, expect_payload="SCENES")
+                if r2.ok and r2.payload:
+                    try:
+                        body = r2.payload.decode("utf-8", errors="replace").strip()
+                        parsed = json.loads(body)
+                        dm.scenes = parsed.get("scenes", [])
+                    except Exception as e:
+                        dm.fetch_error = (dm.fetch_error or "") + f" scenes parse: {e}"
+            dm.fetched_ok = bool(dm.fetch_error is None and (dm.commands or dm.scenes))
     except Exception as e:
         dm.fetch_error = str(e)
     return dm
@@ -294,19 +266,13 @@ def _fetch_device_manifest(port: str, baud: int, timeout: float) -> DeviceManife
 def add_subparser(sub, add_common_flags) -> None:
     p = sub.add_parser(
         "manifest",
-        help="Dump toolkit + device + scene capabilities as one JSON. "
-        "Run first in every new AI session.",
+        help="Dump core + active plugins + board packs + device capabilities as one JSON.",
     )
-    p.add_argument("--port", default=None, help="COM port (auto-detect if omitted).")
+    p.add_argument("--project", type=Path, default=None, help="Project directory containing harness.json.")
+    p.add_argument("--port", default=None, help="Serial port (auto-detect if omitted).")
     p.add_argument("--baud", type=int, default=115200)
-    p.add_argument(
-        "--timeout", type=float, default=5.0,
-        help="Per-roundtrip timeout for device queries (default 5).",
-    )
-    p.add_argument(
-        "--no-device", action="store_true",
-        help="Skip device-side queries (toolkit-only manifest).",
-    )
+    p.add_argument("--timeout", type=float, default=5.0, help="Per-roundtrip timeout for device queries.")
+    p.add_argument("--no-device", action="store_true", help="Skip device-side queries (toolkit-only manifest).")
     add_common_flags(p)
 
 
@@ -318,24 +284,43 @@ def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, in
         return chosen.port, OK
     if not candidates:
         return None, NO_DEVICE
-    output.failure(
-        exit_code=AMBIGUOUS_DEVICE,
-        error=f"Ambiguous: {len(candidates)} candidates. Pass --port.",
-    )
+    output.failure(exit_code=AMBIGUOUS_DEVICE, error=f"Ambiguous: {len(candidates)} candidates. Pass --port.")
     return None, AMBIGUOUS_DEVICE
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
     started = time.monotonic()
-    cfg = load_config()
-    manifest: dict[str, object] = {
+    proj = Path(args.project).resolve() if getattr(args, "project", None) else None
+    cfg = load_config(proj)
+
+    all_plugins = plugins_mod.discover_plugins(cfg)
+    active = [p for p in all_plugins if plugins_mod.is_plugin_active(p, cfg)]
+    active_ids = {p.plugin_id for p in active}
+
+    all_commands = build_toolkit_commands(cfg)
+    active_commands = [
+        c for c in all_commands if c.get("layer") != "plugin" or c.get("plugin") in active_ids
+    ]
+
+    packs = board_packs.list_board_packs(project_dir=cfg.config_path if cfg else proj)
+
+    manifest: dict[str, Any] = {
+        "schema": MANIFEST_SCHEMA,
         "toolkit_version": __version__,
-        "toolkit_commands": TOOLKIT_COMMANDS,
+        "plugin_api": PLUGIN_API_VERSION,
+        "toolkit_commands": all_commands,
+        "active_commands": active_commands,
+        "plugins": {
+            "active": [p.summary(active=True) for p in active],
+            "available": [p.summary(active=(p.plugin_id in active_ids)) for p in all_plugins],
+        },
+        "boards": [bp.to_summary() for bp in packs],
         "convention": {
             "bootstrap": ["Run esp-harness manifest --json at session start."],
             "cycle": "esp-harness cycle",
-            "add_scene": "Create main/scenes/scene_<name>.c, register in app_main.c, rebuild.",
             "add_command": "console_protocol_register() in app code. Auto-surfaces in manifest.",
+            "add_plugin": "esp-harness plugin enable <id> or esp-harness plugin scaffold <id> --register",
+            "add_board": "esp-harness board probe -> esp-harness board scaffold <id>",
         },
     }
 
@@ -354,12 +339,10 @@ def run(args: argparse.Namespace, output: Output) -> int:
                 if code == AMBIGUOUS_DEVICE
                 else "No ESP32 port detected; pass --port or skip with --no-device."
             )
-            manifest["device"] = {
-                "available": False,
-                "error": reason,
-            }
+            manifest["device"] = {"available": False, "error": reason}
         else:
-            dm = _fetch_device_manifest(port, args.baud, args.timeout)
+            query_scenes = not (cfg is not None and cfg.is_headless())
+            dm = _fetch_device_manifest(port, args.baud, args.timeout, query_scenes=query_scenes)
             manifest["device"] = {
                 "available": dm.fetched_ok,
                 "port": port,
@@ -370,30 +353,36 @@ def run(args: argparse.Namespace, output: Output) -> int:
     else:
         manifest["device"] = {"available": False, "skipped": True}
 
-    project_section = None
-    if cfg:
-        project_section = {
+    manifest["project"] = (
+        {
             "name": cfg.name,
+            "schema": cfg.schema,
+            "profile": cfg.profile,
             "board": cfg.board,
             "port": cfg.port,
+            "capabilities": cfg.effective_capabilities(),
+            "roles": sorted(cfg.roles.keys()),
             "modules": cfg.enabled_modules(),
             "cycle": cfg.agent_cycle,
+            "verify": cfg.verify,
+            "harness_min_version": cfg.harness_min_version,
         }
-    manifest["project"] = project_section
+        if cfg
+        else None
+    )
 
     elapsed_ms = int((time.monotonic() - started) * 1000)
     manifest["elapsed_ms"] = elapsed_ms
 
-    # Always emit JSON, regardless of --json flag — manifest is a machine
-    # artifact. The Output wrapper still adds a human line if non-JSON
-    # mode, which is harmless.
     dev_section = manifest.get("device")
     dev_cmds = dev_section.get("commands", []) if isinstance(dev_section, dict) else []
     dev_scenes = dev_section.get("scenes", []) if isinstance(dev_section, dict) else []
-    output.success(manifest, human=(
-        f"manifest: {len(TOOLKIT_COMMANDS)} toolkit cmds, "
-        f"{len(dev_cmds)} device cmds, "
-        f"{len(dev_scenes)} scenes "
-        f"({elapsed_ms} ms)"
-    ))
+    output.success(
+        manifest,
+        human=(
+            f"manifest v2: {len(active_commands)} active cmds ({len(all_commands)} total), "
+            f"{len(active)} active plugins, {len(packs)} boards, "
+            f"{len(dev_cmds)} device cmds, {len(dev_scenes)} scenes ({elapsed_ms} ms)"
+        ),
+    )
     return OK

@@ -1,5 +1,4 @@
-"""`esp-harness flash` — wrap `idf.py -p <port> flash` with structured output."""
-
+"""`esp-harness flash` — structured flash wrapper with git-hygiene production gate & stale-artifact protection."""
 from __future__ import annotations
 
 import argparse
@@ -7,13 +6,14 @@ import re
 import time
 from pathlib import Path
 
-from esp_harness.core import idf_runner
+from esp_harness.core import build_identity, git_hygiene, idf_runner
 from esp_harness.core import ports as ports_mod
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import (
     DEVICE_BUSY,
     FLASH_FAILED,
     GENERIC_ERROR,
+    GIT_HYGIENE_BLOCKED,
     OK,
     PROJECT_NOT_FOUND,
 )
@@ -26,43 +26,62 @@ _PORT_BUSY_RE = re.compile(r"(could not open port|PermissionError|access is deni
 
 
 def add_subparser(sub, add_common_flags) -> None:
-    p = sub.add_parser("flash", help="Flash firmware (wraps `idf.py -p <port> flash`).")
-    p.add_argument("--project", type=Path, default=Path.cwd(),
-                   help="ESP-IDF project path (default: cwd).")
-    p.add_argument("--port", default=None,
-                   help="COM port. If omitted, auto-detect.")
-    p.add_argument("--baud", type=int, default=460800,
-                   help="Baud rate for flashing (default: 460800).")
+    p = sub.add_parser("flash", help="Flash firmware with git-hygiene production gate and artifact validation.")
+    p.add_argument("--project", type=Path, default=Path.cwd(), help="ESP-IDF project path (default: cwd).")
+    p.add_argument("--port", default=None, help="Serial port. If omitted, resolves via hardware.local.json / auto.")
+    p.add_argument("--baud", type=int, default=460800, help="Baud rate for flashing (default: 460800).")
+    p.add_argument("--profile", choices=["development", "production"], default="development", help="Firmware profile.")
+    p.add_argument("--role", default="default", help="Firmware role for git-hygiene scoping.")
+    p.add_argument("--allow-dirty-production", action="store_true", help="Explicit local override for production gate.")
     p.add_argument("--quiet", action="store_true", help="Suppress live output.")
     add_common_flags(p)
 
 
-def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    """Return (port_or_None, exit_code). If port is None, exit_code is non-zero."""
-    return ports_mod.resolve_port(requested, output=output)
+def _resolve_port(requested: str | None, output: Output, *, project_dir: Path | None = None, board: str | None = None) -> tuple[str | None, int]:
+    return ports_mod.resolve_port(requested, board=board, project_dir=project_dir, output=output)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
-    cfg = load_config()
-
     project = Path(args.project).resolve()
+    cfg = load_config(project)
     if not (project / "CMakeLists.txt").is_file():
-        output.failure(
-            exit_code=PROJECT_NOT_FOUND,
-            error=f"No CMakeLists.txt in {project}",
-        )
+        output.failure(exit_code=PROJECT_NOT_FOUND, error=f"No CMakeLists.txt in {project}")
         return PROJECT_NOT_FOUND
 
-    # Harness.json port fallback: use config port if --port not explicitly given
+    # Mechanical production delivery gate BEFORE touching any hardware or port.
+    profile = str(getattr(args, "profile", "development") or "development")
+    role = str(getattr(args, "role", "default") or "default")
+    if profile == "production":
+        role_inputs = cfg.role_input_paths() if cfg else None
+        gate = git_hygiene.check_production_gate(
+            project,
+            [role],
+            role_inputs=role_inputs or None,
+            allow_dirty=bool(getattr(args, "allow_dirty_production", False)),
+        )
+        if not gate["ok"]:
+            output.failure(
+                exit_code=GIT_HYGIENE_BLOCKED,
+                error="; ".join(gate.get("blockers", [])) or "Production flash blocked by git hygiene",
+                details=gate,
+            )
+            return GIT_HYGIENE_BLOCKED
+
+    # Refuse flashing stale binaries left behind after a failed build.
+    valid_art, art_err, _ = build_identity.check_artifact_valid(project / "build")
+    if not valid_art:
+        output.failure(exit_code=FLASH_FAILED, error=art_err or "Stale/invalid build artifact")
+        return FLASH_FAILED
+
     port_override = getattr(args, "port", None)
     if not port_override and cfg and cfg.port:
         port_override = cfg.port
 
-    port, code = _resolve_port(port_override, output)
+    port, code = _resolve_port(port_override, output, project_dir=project, board=cfg.board if cfg else None)
     if port is None:
         return code
 
-    output.info(f"flashing {project} → {port} @ {args.baud}")
+    output.info(f"flashing {project} -> {port} @ {args.baud} ({profile})")
 
     live_print = (not args.quiet) and (not output.json_mode)
     started = time.monotonic()
@@ -88,15 +107,10 @@ def run(args: argparse.Namespace, output: Output) -> int:
     wrote_bytes = sum(int(m.group(1)) for m in _WROTE_RE.finditer(full_text))
     verified = bool(_HASH_OK_RE.search(full_text))
 
-    # Same MSys/Mingw refusal trap as build.py: idf.py exits 0 from
-    # Git Bash without calling esptool, so wrote_bytes ends up 0 and
-    # verified=False. Catch the explicit refusal AND the suspicious
-    # zero-bytes case as belt-and-braces.
     if "MSys/Mingw is no longer supported" in full_text:
         output.failure(
             exit_code=100,
-            error=("idf.py refused to flash inside MSys/Mingw "
-                   "(common with Git Bash on Windows)."),
+            error="idf.py refused to flash inside MSys/Mingw (common with Git Bash on Windows).",
             details={
                 "elapsed_ms": elapsed_ms,
                 "project": str(project),
@@ -104,40 +118,32 @@ def run(args: argparse.Namespace, output: Output) -> int:
                 "trigger": "MSys/Mingw is no longer supported",
                 "wrote_bytes": wrote_bytes,
             },
-            human="Re-run from PowerShell — Git Bash's MSys environment "
-                  "trips idf.py's compatibility check and esptool never "
-                  "runs. Toolkit's idf_runner activates the real EIM env "
-                  "but can't override idf.py's own MSys detection.",
         )
         return 100
     if returncode == 0 and wrote_bytes == 0:
         output.failure(
             exit_code=GENERIC_ERROR,
-            error=("flash returned 0 but no bytes were written — "
-                   "likely an environment-detection short-circuit."),
-            details={
-                "elapsed_ms": elapsed_ms,
-                "project": str(project),
-                "port": port,
-                "wrote_bytes": 0,
-            },
-            human="Run `idf.py -p <PORT> flash` directly to see the "
-                  "underlying refusal.",
+            error="flash returned 0 but no bytes were written — likely an environment-detection short-circuit.",
+            details={"elapsed_ms": elapsed_ms, "project": str(project), "port": port, "wrote_bytes": 0},
         )
         return GENERIC_ERROR
 
     if returncode == 0:
+        payload = {
+            "elapsed_ms": elapsed_ms,
+            "project": str(project),
+            "port": port,
+            "baud": args.baud,
+            "profile": profile,
+            "wrote_bytes": wrote_bytes,
+            "verified": verified,
+        }
+        gh = git_hygiene.inspect_git_hygiene(project, role_inputs=(cfg.role_input_paths() if cfg else None) or None)
+        if gh.get("available") and gh.get("level") != "ok":
+            payload["git_hygiene"] = git_hygiene.compact_summary(gh)
         output.success(
-            {
-                "elapsed_ms": elapsed_ms,
-                "project": str(project),
-                "port": port,
-                "baud": args.baud,
-                "wrote_bytes": wrote_bytes,
-                "verified": verified,
-            },
-            human=f"flashed {wrote_bytes:,} bytes to {port} in {elapsed_ms/1000:.1f}s "
-                  f"(verified: {verified})",
+            payload,
+            human=f"flashed {wrote_bytes:,} bytes to {port} in {elapsed_ms/1000:.1f}s (verified: {verified})",
         )
         return OK
 
@@ -146,20 +152,12 @@ def run(args: argparse.Namespace, output: Output) -> int:
             exit_code=DEVICE_BUSY,
             error=f"Port {port} busy or access denied.",
             details={"port": port, "elapsed_ms": elapsed_ms, "returncode": returncode},
-            human="Close any other program holding the port (VS Code Serial Monitor, "
-                  "PuTTY, etc.).",
         )
         return DEVICE_BUSY
 
     output.failure(
         exit_code=FLASH_FAILED,
         error=f"flash failed (exit {returncode}) after {elapsed_ms/1000:.1f}s",
-        details={
-            "port": port,
-            "baud": args.baud,
-            "elapsed_ms": elapsed_ms,
-            "returncode": returncode,
-            "tail": all_lines[-30:],
-        },
+        details={"port": port, "baud": args.baud, "elapsed_ms": elapsed_ms, "returncode": returncode, "tail": all_lines[-30:]},
     )
     return FLASH_FAILED

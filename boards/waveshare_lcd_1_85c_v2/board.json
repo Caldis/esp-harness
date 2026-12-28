@@ -1,0 +1,25 @@
+{
+  "schema": "esp-harness-board/v2",
+  "id": "waveshare_lcd_1_85c_v2",
+  "name": "Waveshare ESP32-S3-Touch-LCD-1.85C V2.0",
+  "target": "esp32s3",
+  "flash_size_mb": 16,
+  "psram": {
+    "size_mb": 8,
+    "mode": "oct"
+  },
+  "docs_url": "https://www.waveshare.net/wiki/ESP32-S3-Touch-LCD-1.85C",
+  "capabilities": ["display-lvgl", "touch", "ota", "nvs"],
+  "endpoints": {
+    "flash": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" },
+    "console": { "transport": "usb_serial_jtag", "vid": "0x303A", "pid": "0x1001" }
+  },
+  "display": {
+    "controller": "ST77916",
+    "bus": "qspi",
+    "width": 360,
+    "height": 360,
+    "shape": "round",
+    "color_format": "RGB565LE"
+  }
+}

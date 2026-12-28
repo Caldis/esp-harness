@@ -1,5 +1,5 @@
 ## esp-harness-console — zero-LVGL line-protocol console for ESP-IDF
-version: "2.0.0"
+version: "4.0.0"
 description: >-
   Board-agnostic, zero-LVGL line-protocol console (OK/ERR/EVT + framed
   multi-line payloads + raw binary stream handoff + queued ESP_LOG ring

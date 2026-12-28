@@ -4,13 +4,13 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "esp-harness"
-version = "2.0.0"
-description = "AI-driven dev-loop CLI and reusable runtime for ESP-IDF projects"
+version = "4.0.0"
+description = "Business-agnostic AI-driven hardware-in-the-loop CLI, plugin runtime, and board-pack ecosystem for ESP-IDF projects"
 readme = "README.md"
 requires-python = ">=3.10"
 authors = [{ name = "Caldis" }]
 license = { text = "MIT" }
-keywords = ["esp32", "esp-idf", "lvgl", "embedded", "ai-loop", "cli"]
+keywords = ["esp32", "esp-idf", "embedded", "hardware-in-the-loop", "ai-loop", "cli", "plugins"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Console",
@@ -21,14 +21,19 @@ classifiers = [
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
 ]
+# Strict zero-UI microkernel dependency: only pyserial is required at core level.
 dependencies = [
     "pyserial>=3.5",
-    "Pillow>=10.0",
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8.0", "ruff>=0.6.0", "mypy>=1.11"]
+display = ["Pillow>=10.0"]
+flash = ["esptool>=4.7"]
+can = ["python-can>=4.3"]
+all = ["Pillow>=10.0", "esptool>=4.7", "python-can>=4.3"]
+test = ["pytest>=8.0", "ruff>=0.6.0", "mypy>=1.11", "Pillow>=10.0"]
 
 [project.urls]
 Homepage   = "https://github.com/Caldis/esp-harness"
@@ -37,6 +42,16 @@ Issues     = "https://github.com/Caldis/esp-harness/issues"
 
 [project.scripts]
 esp-harness = "esp_harness.cli:main"
+
+[project.entry-points."pytest11"]
+esp_harness = "esp_harness.pytest_plugin"
+
+[project.entry-points."esp_harness.plugins"]
+display-lvgl = "esp_harness.plugins.display_lvgl:PLUGIN"
+audio = "esp_harness.plugins.audio:PLUGIN"
+usb-hid = "esp_harness.plugins.usb_hid:PLUGIN"
+can-bus = "esp_harness.plugins.can_bus:PLUGIN"
+bench-perf = "esp_harness.plugins.bench_perf:PLUGIN"
 
 [tool.setuptools.packages.find]
 where = ["src"]
