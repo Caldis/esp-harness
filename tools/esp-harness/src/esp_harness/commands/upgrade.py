@@ -83,14 +83,15 @@ def plan_upgrade(project_dir: Path, *, target_version: str = __version__) -> dic
             }
         )
 
-    # Build migrated v2 payload
+    # Build migrated v2 payload via cfg.to_dict() so key ordering is 100% idempotent in one pass.
+    cfg.schema = SCHEMA_V2
+    cfg.harness_min_version = target_version
+    cfg.plugin_api = PLUGIN_API_VERSION
+    if not cfg.capabilities:
+        cfg.capabilities = cfg.effective_capabilities()
+    if not cfg.verify:
+        cfg.verify = {"type": "visual-golden"} if not cfg.is_headless() else {"type": "command", "cmd": ["pytest", "-q"]}
     upgraded = cfg.to_dict()
-    upgraded["schema"] = SCHEMA_V2
-    upgraded["harness"] = {"min_version": target_version, "plugin_api": PLUGIN_API_VERSION}
-    if not upgraded.get("capabilities"):
-        upgraded["capabilities"] = cfg.effective_capabilities()
-    if not upgraded.get("verify"):
-        upgraded["verify"] = {"type": "visual-golden"} if not cfg.is_headless() else {"type": "command", "cmd": ["pytest", "-q"]}
 
     after_text = json.dumps(upgraded, indent=2, ensure_ascii=False) + "\n"
     diff_lines = list(

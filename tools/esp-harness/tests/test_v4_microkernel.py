@@ -358,6 +358,10 @@ def test_pixel_compare_fast_flash_usb_recovery_build_id_and_upgrade(tmp_path: Pa
     plan = plan_upgrade(legacy, target_version=__version__)
     assert plan["needs_upgrade"] is True
     assert any(f["kind"] == "schema_upgrade" for f in plan["findings"])
+    # Verify single-pass idempotency: writing plan["after_text"] yields zero diff on next check.
+    (legacy / "harness.json").write_text(plan["after_text"], encoding="utf-8")
+    plan2 = plan_upgrade(legacy, target_version=__version__)
+    assert plan2["needs_upgrade"] is False and plan2["diff"] == ""
     assert version_satisfies(__version__, "4.0.0") is True
 
 
