@@ -25,8 +25,10 @@ _GCC_RE = re.compile(
 )
 # ninja: error / FAILED: lines
 _NINJA_FAILED_RE = re.compile(r"^(?:FAILED:|ninja: error:)\s*(?P<msg>.*)$")
-# ld.lld errors
-_LD_RE = re.compile(r"^ld\.lld:\s+error:\s+(?P<msg>.*)$")
+# ld.lld / GNU ld linker errors
+_LD_RE = re.compile(
+    r"^(?:ld\.lld:\s+error:\s+(?P<lld>.+)|.*(?P<gnu>(?:undefined reference to|multiple definition of)\b.+))$"
+)
 
 
 def add_subparser(sub, add_common_flags) -> None:
@@ -67,7 +69,7 @@ def _parse_errors(lines: list[str]) -> tuple[list[dict], list[dict]]:
             continue
         m = _LD_RE.match(line.strip())
         if m:
-            errors.append({"level": "link", "message": m["msg"], "raw": line})
+            errors.append({"level": "link", "message": m["lld"] or m["gnu"], "raw": line})
     return errors, warnings
 
 

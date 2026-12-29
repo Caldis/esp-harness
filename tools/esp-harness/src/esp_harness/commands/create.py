@@ -77,9 +77,12 @@ enabled hardware capability plugins, and live firmware commands.
 - `esp-harness git-hygiene --production-gate` — verify clean tree & remote sync
 
 ## Extending Hardware Capabilities
-- Enable built-in plugin: `esp-harness plugin enable <usb-hid|can-bus|bench-perf|display-lvgl>`
+- Enable built-in plugin: `esp-harness plugin enable <usb-hid|display-fb|can-bus|bench-perf|display-lvgl>`
 - Create custom plugin: `esp-harness plugin scaffold <name> --register`
 - Add new board: `esp-harness board probe` -> `esp-harness board scaffold <board-id>`
+
+## Display Visual Gate (When Screen Present)
+- Any firmware rendering pixels to a screen (even zero-LVGL status text) MUST wire `esp-harness-fb` (`?dump`), enable `display-fb`, capture via `esp-harness fb-capture`, and visually inspect the resulting PNG before reporting display work ready.
 
 ## Key Files
 - `harness.json` — single source of truth (profile, capabilities, endpoints, verify)

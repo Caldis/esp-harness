@@ -98,8 +98,15 @@ def _rgb565_to_rgb888(data: bytes, w: int, h: int) -> bytes:
     return bytes(out)
 
 
-def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    return ports_mod.resolve_port(requested, output=output)
+def _resolve_port(requested: str | None, output: Output, *, cfg=None) -> tuple[str | None, int]:
+    return ports_mod.resolve_port(
+        requested,
+        config_port=cfg.port if cfg and cfg.port else None,
+        board=cfg.board if cfg and cfg.board else None,
+        endpoint="console",
+        project_dir=cfg.config_path if cfg else None,
+        output=output,
+    )
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
@@ -109,7 +116,7 @@ def run(args: argparse.Namespace, output: Output) -> int:
     if not port_override and cfg and cfg.port:
         port_override = cfg.port
 
-    port, code = _resolve_port(port_override, output)
+    port, code = _resolve_port(port_override, output, cfg=cfg)
     if port is None:
         return code
 

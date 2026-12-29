@@ -78,12 +78,14 @@ def _load_builtin_plugins() -> list[HarnessPlugin]:
         audio,
         bench_perf,
         can_bus,
+        display_fb,
         display_lvgl,
         usb_hid,
     )
 
     return [
         display_lvgl.PLUGIN,
+        display_fb.PLUGIN,
         audio.PLUGIN,
         usb_hid.PLUGIN,
         can_bus.PLUGIN,

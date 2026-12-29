@@ -48,6 +48,7 @@ esp_harness = "esp_harness.pytest_plugin"
 
 [project.entry-points."esp_harness.plugins"]
 display-lvgl = "esp_harness.plugins.display_lvgl:PLUGIN"
+display-fb = "esp_harness.plugins.display_fb:PLUGIN"
 audio = "esp_harness.plugins.audio:PLUGIN"
 usb-hid = "esp_harness.plugins.usb_hid:PLUGIN"
 can-bus = "esp_harness.plugins.can_bus:PLUGIN"

@@ -676,3 +676,73 @@ def test_fast_flash_load_idf_flash_plan_and_pytest_persistent_fixture(tmp_path: 
     assert "app.bin" in plan["image_sha256"]
 
     assert hasattr(pytest_plugin, "harness_persistent_session")
+
+
+def test_esp_harness_fb_c_component_and_display_fb_stdlib_png(tmp_path: Path):
+    """Compile and execute zero-LVGL `esp-harness-fb`, plus verify zero-Pillow stdlib PNG & band diagnostics."""
+    from esp_harness.plugins import display_fb
+
+    # 1. Pure-stdlib PNG writer + band analyzer (3 distinct non-overlapping horizontal text bands)
+    w, h = 64, 48
+    raw = bytearray(w * h * 2)
+    for y in (8, 9, 10, 22, 23, 24, 36, 37, 38):
+        for x in range(16, 48):
+            off = (y * w + x) * 2
+            raw[off] = 0xFF
+            raw[off + 1] = 0xFF
+    rgb = display_fb.rgb565le_to_rgb888(bytes(raw), w, h)
+    png_path = tmp_path / "fb_test.png"
+    sha = display_fb.write_png_rgb888(png_path, w, h, rgb)
+    assert len(sha) == 64
+    blob = png_path.read_bytes()
+    assert blob.startswith(b"\x89PNG\r\n\x1a\n") and b"IHDR" in blob and b"IEND" in blob
+
+    diag = display_fb.analyze_rgb888(rgb, w, h)
+    assert diag["non_black_pixels"] == 9 * 32
+    assert diag["horizontal_band_count"] == 3
+    assert diag["content_bbox"] == [16, 8, 47, 38]
+
+    # 2. Host C compile + execution of components/esp-harness-fb/src/fb_dump.c
+    cc = shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
+    if cc is None:
+        return
+    fb_dir = MONOREPO_ROOT / "components" / "esp-harness-fb"
+    driver = tmp_path / "test_fb.c"
+    driver.write_text(
+        r'''
+#include <stdio.h>
+#include <string.h>
+#include "harness/fb_dump.h"
+
+static bool fake_size(void *ctx, uint16_t *w, uint16_t *h) {
+    (void)ctx; *w = 360; *h = 360; return true;
+}
+static bool fake_row(void *ctx, uint16_t y, uint16_t *out, uint16_t w) {
+    (void)ctx;
+    uint16_t color = (y >= 160 && y < 200) ? 0xFFFFu : 0x0000u;
+    for (uint16_t x = 0; x < w; ++x) out[x] = color;
+    return true;
+}
+int main(void) {
+    harness_fb_provider_t p = { .get_size = fake_size, .read_row = fake_row, .ctx = NULL };
+    harness_fb_set_provider(&p);
+    uint16_t pixels[90 * 90];
+    uint16_t ow = 0, oh = 0;
+    if (!harness_fb_capture_rgb565(90, &ow, &oh, pixels, 90 * 90)) return 1;
+    if (ow != 90 || oh != 90) return 2;
+    if (pixels[0] != 0x0000u || pixels[45 * 90 + 45] != 0xFFFFu) return 3;
+    puts("FB_DUMP_OK");
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    exe = tmp_path / "test_fb"
+    comp = subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", f"-I{fb_dir / 'include'}",
+         str(driver), str(fb_dir / "src" / "fb_dump.c"), "-o", str(exe)],
+        capture_output=True, text=True,
+    )
+    assert comp.returncode == 0, comp.stderr
+    run = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert run.returncode == 0 and "FB_DUMP_OK" in run.stdout

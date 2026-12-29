@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from typing import Any
 
 from esp_harness.core import board_lock, device_claim
@@ -223,6 +224,25 @@ def _verify_hid_ready(args: argparse.Namespace, cfg: HarnessConfig | None, outpu
         return VERIFY_FAILED
 
 
+def _doctor_checks(cfg: HarnessConfig | None) -> list[dict[str, Any]]:
+    if sys.platform != "darwin":
+        return []
+    active = bool(cfg is not None and (cfg.has_capability("usb-hid") or cfg.has_capability("ble-hid")))
+    return [
+        {
+            "name": "macos-usb-accessory-policy",
+            "status": "warn" if active else "ok",
+            "required": False,
+            "plugin": "usb-hid",
+            "note": (
+                "Apple Silicon macOS blocks new/changed USB VID:PID devices with 'Allow accessory to connect?' dialogs. "
+                "For unattended USB-HID automation, keep one fixed USB VID:PID in routine tests and set "
+                "System Settings > Privacy & Security > Allow accessories to connect -> Always (or Automatically When Unlocked)."
+            ),
+        }
+    ]
+
+
 def _dispatch(cmd_name: str, args: argparse.Namespace, output: Output) -> int | None:
     if cmd_name == "hid":
         return _run_hid(args, output)
@@ -248,4 +268,5 @@ PLUGIN = HarnessPlugin(
     register_cli=_register_cli,
     dispatch=_dispatch,
     verifiers={"hid-ready": _verify_hid_ready},
+    doctor_checks=_doctor_checks,
 )

@@ -155,7 +155,7 @@ int tj_value_string(const tj_span_t v, char *dst, size_t cap)
      *      the value span ends. No escapes. Used when the host can't
      *      ship inner quotes through the upstream tokenizer.
      */
-    const char *p, *e;
+    const char *p = v.begin, *e = v.end;
     bool quoted = (*v.begin == '"');
     if (quoted) {
         p = v.begin + 1;

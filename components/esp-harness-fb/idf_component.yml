@@ -1,0 +1,5 @@
+version: "4.0.0"
+description: "Zero-LVGL, row-streaming RGB565LE framebuffer capture (?dump) for raw esp_lcd and headless-with-status-screen ESP-IDF targets."
+url: "https://github.com/Caldis/esp-harness"
+dependencies:
+  idf: ">=5.0"
