@@ -202,6 +202,8 @@ def resolve_port(
     *,
     config_port: str | None = None,
     board: str | None = None,
+    device: str | None = None,
+    endpoint: str = "console",
     project_dir=None,
     output=None,
     emit_failure: bool = True,
@@ -210,7 +212,7 @@ def resolve_port(
 
     Priority order:
       1. Explicit CLI ``--port`` (`requested`)
-      2. Project-local ``hardware.local.json`` (if present and has a matching board/default port)
+      2. Project-local ``hardware.local.json`` (with endpoint + live MAC/serial match)
       3. ``harness.json`` ``port`` (`config_port`)
       4. Single unambiguous ESP32 port from :func:`detect_one_esp_port`
     """
@@ -222,7 +224,12 @@ def resolve_port(
     # Optional machine-local hardware registry (hardware.local.json)
     try:
         from esp_harness.core.hardware_registry import lookup_local_port  # type: ignore[import-not-found]
-        local_port = lookup_local_port(board=board, project_dir=project_dir)
+        local_port = lookup_local_port(
+            board=board,
+            device=device,
+            endpoint=endpoint,
+            project_dir=project_dir,
+        )
         if local_port:
             return local_port, OK
     except Exception:

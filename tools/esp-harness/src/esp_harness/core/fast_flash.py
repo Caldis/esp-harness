@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import json
 import os
 import re
 import time
@@ -104,11 +105,13 @@ def parse_flash_plan_args(args: list[str]) -> dict[str, Any]:
     write_tokens = tokens[split + 1 :]
 
     def opt(seq: list[str], flag: str, default: str | None = None) -> str | None:
-        if flag in seq:
-            idx = seq.index(flag)
-            if idx + 1 >= len(seq):
-                raise ValueError(f"missing value for {flag}")
-            return seq[idx + 1]
+        alt = flag.replace("-", "_") if "--" in flag else flag
+        for cand in (flag, alt):
+            if cand in seq:
+                idx = seq.index(cand)
+                if idx + 1 >= len(seq):
+                    raise ValueError(f"missing value for {cand}")
+                return seq[idx + 1]
         return default
 
     chip = opt(global_tokens, "--chip", "auto")
@@ -122,7 +125,7 @@ def parse_flash_plan_args(args: list[str]) -> dict[str, Any]:
     i = 0
     while i < len(write_tokens):
         tok = write_tokens[i]
-        if tok in ("--flash-mode", "--flash-freq", "--flash-size"):
+        if tok in ("--flash-mode", "--flash-freq", "--flash-size", "--flash_mode", "--flash_freq", "--flash_size"):
             i += 2
             continue
         if tok.startswith("-"):
@@ -147,6 +150,43 @@ def parse_flash_plan_args(args: list[str]) -> dict[str, Any]:
         "flash_size": flash_size,
         "pairs": pairs,
     }
+
+
+def load_idf_flash_plan(build_dir: str | Path) -> dict[str, Any] | None:
+    """Build a `fast_flash_plan` payload from standard ESP-IDF `build/flasher_args.json`."""
+    bdir = Path(build_dir).resolve()
+    args_file = bdir / "flasher_args.json"
+    if not args_file.is_file():
+        return None
+    try:
+        doc = json.loads(args_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict):
+        return None
+
+    raw_extra = doc.get("extra_esptool_args")
+    extra: dict[str, Any] = raw_extra if isinstance(raw_extra, dict) else {}
+    chip = str(extra.get("chip") or "auto")
+    before = str(extra.get("before") or "default-reset").replace("_", "-")
+    after = str(extra.get("after") or "hard-reset").replace("_", "-")
+
+    write_args = [str(tok).replace("_", "-") if str(tok).startswith("--flash_") else str(tok) for tok in (doc.get("write_flash_args") or [])]
+    flash_files = doc.get("flash_files")
+    if not isinstance(flash_files, dict) or not flash_files:
+        return None
+
+    args: list[str] = ["--chip", chip, "--before", before, "--after", after, "write-flash", *write_args]
+    image_sha256: dict[str, str] = {}
+    for offset_str in sorted(flash_files.keys(), key=lambda x: int(str(x), 0)):
+        rel = str(flash_files[offset_str])
+        full = (bdir / rel).resolve()
+        if not full.is_file():
+            return None
+        image_sha256[rel] = hashlib.sha256(full.read_bytes()).hexdigest()
+        args.extend([str(offset_str), rel])
+
+    return {"args": args, "image_sha256": image_sha256}
 
 
 def sector_match_ratio(old_bytes: bytes, new_bytes: bytes) -> tuple[float, int, int]:

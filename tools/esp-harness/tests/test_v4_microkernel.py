@@ -483,3 +483,196 @@ def test_release_version_parity():
         encoding="utf-8",
     )
     assert res.returncode == 0, res.stdout + res.stderr
+
+
+def test_dual_usb_board_packs_enable_uart_console_transport(tmp_path: Path):
+    """Dual-USB boards must route esp-harness-console to UART0 so USB-OTG stays free for TinyUSB HID."""
+    builtin_sdk = (MONOREPO_ROOT / "boards" / "esp32_s3_devkitc_dual_usb" / "sdkconfig.board").read_text(encoding="utf-8")
+    assert "CONFIG_HARNESS_CONSOLE_TRANSPORT_UART=y" in builtin_sdk
+    assert "CONFIG_HARNESS_CONSOLE_UART_NUM=0" in builtin_sdk
+
+    out_dir = tmp_path / "custom_dual"
+    board_packs.scaffold_board_pack(out_dir, "custom_dual", dual_usb=True)
+    gen_sdk = (out_dir / "sdkconfig.board").read_text(encoding="utf-8")
+    assert "CONFIG_HARNESS_CONSOLE_TRANSPORT_UART=y" in gen_sdk
+    assert "CONFIG_HARNESS_CONSOLE_UART_NUM=0" in gen_sdk
+
+
+def test_hid_extended_buttons_hold_and_16bit_on_host_compiler(tmp_path: Path):
+    """Compile and execute upgraded esp-harness-hid (8 buttons, down/up/release/buttons, 16-bit ext, stop)."""
+    cc = shutil.which("gcc") or shutil.which("clang") or shutil.which("cc")
+    if cc is None:
+        pytest.skip("No host C compiler on PATH")
+
+    hid_dir = MONOREPO_ROOT / "components" / "esp-harness-hid"
+    driver = tmp_path / "test_hid_ext.c"
+    driver.write_text(
+        r'''
+#include <stdio.h>
+#include <string.h>
+#include "harness/hid.h"
+
+static uint8_t s_last_btn = 0;
+static int16_t s_last_dx = 0;
+static int16_t s_last_dy = 0;
+static int16_t s_last_wheel = 0;
+static int s_calls = 0;
+
+static bool fake_mounted(void *ctx) { (void)ctx; return true; }
+static bool fake_send_ext(void *ctx, uint8_t b, int16_t dx, int16_t dy, int16_t wh, int16_t pan) {
+    (void)ctx; (void)pan;
+    s_last_btn = b;
+    s_last_dx = dx;
+    s_last_dy = dy;
+    s_last_wheel = wh;
+    s_calls++;
+    return true;
+}
+
+int main(void) {
+    harness_hid_reset_stats();
+    harness_hid_backend_t be = {
+        .is_mounted = fake_mounted,
+        .send_mouse = NULL,
+        .send_mouse_ext = fake_send_ext,
+        .delay_ms = NULL,
+        .ctx = NULL,
+        .transport_name = "tinyusb_ext"
+    };
+    harness_hid_set_backend(&be);
+    char reply[256];
+
+    // Hold Back (0x08) + Forward (0x10) chord
+    const char *a1[] = {"hid", "down", "back"};
+    if (harness_hid_exec(3, a1, reply, sizeof(reply)) != ESP_OK || s_last_btn != 0x08) return 1;
+    const char *a2[] = {"hid", "down", "forward"};
+    if (harness_hid_exec(3, a2, reply, sizeof(reply)) != ESP_OK || s_last_btn != 0x18) return 2;
+
+    // 16-bit move and scroll preserve held side buttons
+    const char *a3[] = {"hid", "move", "1024", "-512"};
+    if (harness_hid_exec(4, a3, reply, sizeof(reply)) != ESP_OK) return 3;
+    if (s_last_btn != 0x18 || s_last_dx != 1024 || s_last_dy != -512) return 4;
+
+    const char *a4[] = {"hid", "scroll", "-3", "2"};
+    if (harness_hid_exec(4, a4, reply, sizeof(reply)) != ESP_OK) return 5;
+    if (s_last_btn != 0x18 || s_last_wheel != -3) return 6;
+
+    // Release Back only -> Forward (0x10) remains held
+    const char *a5[] = {"hid", "up", "back"};
+    if (harness_hid_exec(3, a5, reply, sizeof(reply)) != ESP_OK || s_last_btn != 0x10) return 7;
+
+    // Raw bitmask + release all
+    const char *a6[] = {"hid", "buttons", "0x15"};
+    if (harness_hid_exec(3, a6, reply, sizeof(reply)) != ESP_OK || s_last_btn != 0x15) return 8;
+    const char *a7[] = {"hid", "release"};
+    if (harness_hid_exec(2, a7, reply, sizeof(reply)) != ESP_OK || s_last_btn != 0x00) return 9;
+
+    // Stop command succeeds cleanly
+    const char *a8[] = {"hid", "stop"};
+    if (harness_hid_exec(2, a8, reply, sizeof(reply)) != ESP_OK) return 10;
+
+    harness_hid_stats_t st;
+    harness_hid_get_stats(&st);
+    if (st.buttons_mask != 0 || st.burst_active) return 11;
+    puts("HID_EXT_OK");
+    return 0;
+}
+''',
+        encoding="utf-8",
+    )
+    exe = tmp_path / "test_hid_ext"
+    p = subprocess.run(
+        [cc, "-std=c11", "-Wall", "-Wextra", f"-I{hid_dir / 'include'}",
+         str(driver), str(hid_dir / "src" / "hid_console.c"), "-o", str(exe)],
+        capture_output=True, text=True,
+    )
+    assert p.returncode == 0, p.stderr
+    r = subprocess.run([str(exe)], capture_output=True, text=True)
+    assert r.returncode == 0 and "HID_EXT_OK" in r.stdout
+
+
+def test_usb_hid_plugin_commands_and_burst_timeout_scaling():
+    import argparse
+    from esp_harness.plugins import usb_hid
+
+    assert usb_hid.build_hid_command(argparse.Namespace(hid_sub="down", button="back")) == "hid down back"
+    assert usb_hid.build_hid_command(argparse.Namespace(hid_sub="up", button="forward")) == "hid up forward"
+    assert usb_hid.build_hid_command(argparse.Namespace(hid_sub="release")) == "hid release"
+    assert usb_hid.build_hid_command(argparse.Namespace(hid_sub="buttons", mask="0x18")) == "hid buttons 0x18"
+    assert usb_hid.build_hid_command(argparse.Namespace(hid_sub="stop")) == "hid stop"
+    assert (
+        usb_hid.build_hid_command(
+            argparse.Namespace(hid_sub="burst", count=500, delta=-1, interval_ms=20, async_mode=True)
+        )
+        == "hid burst 500 -1 20 async"
+    )
+    # Sync 10s burst scales timeout above 5s default; async keeps base 5s
+    sync_ns = argparse.Namespace(hid_sub="burst", count=500, delta=-1, interval_ms=20, async_mode=False, timeout=5.0)
+    async_ns = argparse.Namespace(hid_sub="burst", count=500, delta=-1, interval_ms=20, async_mode=True, timeout=5.0)
+    assert usb_hid.effective_hid_timeout(sync_ns) >= 13.0
+    assert usb_hid.effective_hid_timeout(async_ns) == 5.0
+
+
+def test_multi_endpoint_live_match_and_claim_enforcement(tmp_path: Path, monkeypatch):
+    from types import SimpleNamespace
+    from esp_harness.core import ports as ports_mod
+
+    # 1. Live MAC match overrides stale static cached port; endpoint routes flash vs console
+    b = hardware_registry.BoardBinding(
+        name="devkit",
+        board="esp32_s3_devkitc_dual_usb",
+        mac="B8:1F:3F:CF:86:F4",
+        port="/dev/cu.stale",
+        flash_endpoint=hardware_registry.EndpointSpec(kind="usb_uart", port="/dev/cu.flash-static"),
+        console_endpoint=hardware_registry.EndpointSpec(kind="usb_uart", port="/dev/cu.console-static"),
+    )
+    hardware_registry.save_binding(tmp_path, b, schema=hardware_registry.SCHEMA_V2)
+
+    fake_live = [SimpleNamespace(port="/dev/cu.usbmodem101", serial_number="B8:1F:3F:CF:86:F4", location="1048576")]
+    monkeypatch.setattr(ports_mod, "list_all_ports", lambda: fake_live)
+    resolved, rc = ports_mod.resolve_port(None, board="esp32_s3_devkitc_dual_usb", endpoint="flash", project_dir=tmp_path)
+    assert rc == 0 and resolved == "/dev/cu.usbmodem101"
+
+    # Without live port match, endpoint selects flash vs console static port separately
+    monkeypatch.setattr(ports_mod, "list_all_ports", lambda: [])
+    f_port, _ = ports_mod.resolve_port(None, board="esp32_s3_devkitc_dual_usb", endpoint="flash", project_dir=tmp_path)
+    c_port, _ = ports_mod.resolve_port(None, board="esp32_s3_devkitc_dual_usb", endpoint="console", project_dir=tmp_path)
+    assert f_port == "/dev/cu.flash-static"
+    assert c_port == "/dev/cu.console-static"
+
+    # 2. enforce_if_claimed allows unclaimed devices, blocks claimed without token, allows with token
+    cdir = tmp_path / "claims"
+    assert device_claim.enforce_if_claimed(["devkit"], directory=cdir) is None
+    rec = device_claim.claim_device("devkit", holder="ci", reason="hil", directory=cdir)
+    with pytest.raises(device_claim.DeviceClaimConflict):
+        device_claim.enforce_if_claimed(["devkit"], directory=cdir)
+    ok_info = device_claim.enforce_if_claimed(["devkit"], token=rec["token"], directory=cdir)
+    assert ok_info is not None and ok_info["holder"] == "ci"
+
+
+def test_fast_flash_load_idf_flash_plan_and_pytest_persistent_fixture(tmp_path: Path):
+    from esp_harness import pytest_plugin
+
+    bdir = tmp_path / "build"
+    (bdir / "bootloader").mkdir(parents=True)
+    (bdir / "bootloader" / "bootloader.bin").write_bytes(b"BOOT")
+    (bdir / "app.bin").write_bytes(b"APPBINARY")
+    (bdir / "flasher_args.json").write_text(
+        json.dumps(
+            {
+                "write_flash_args": ["--flash_mode", "dio", "--flash_size", "16MB", "--flash_freq", "80m"],
+                "flash_files": {"0x10000": "app.bin", "0x0": "bootloader/bootloader.bin"},
+                "extra_esptool_args": {"chip": "esp32s3", "before": "default_reset", "after": "hard_reset"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    plan = fast_flash.load_idf_flash_plan(bdir)
+    assert plan is not None
+    parsed = fast_flash.parse_flash_plan_args(plan["args"])
+    assert parsed["chip"] == "esp32s3"
+    assert parsed["flash_size"] == "16MB"
+    assert parsed["pairs"] == [(0x0, "bootloader/bootloader.bin"), (0x10000, "app.bin")]
+    assert "app.bin" in plan["image_sha256"]
+
+    assert hasattr(pytest_plugin, "harness_persistent_session")

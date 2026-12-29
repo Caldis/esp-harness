@@ -274,3 +274,40 @@ def require_claim(
             active_claim=_redact(existing),
         )
     return _redact(existing)
+
+
+def enforce_if_claimed(
+    device_ids: list[str] | tuple[str, ...],
+    *,
+    token: str | None = None,
+    what: str = "access device",
+    directory: Path | str | None = None,
+) -> dict[str, Any] | None:
+    """Enforce standing claims when any candidate device_id currently holds an active claim.
+
+    Returns the matching active claim info (token redacted) when validated, or
+    ``None`` when none of ``device_ids`` has an active unexpired claim. Raises
+    :class:`DeviceClaimConflict` if an active claim exists and the caller does
+    not supply its matching token.
+    """
+    cdir = claims_dir(override=directory)
+    now = _now_utc()
+    tok = token or current_token()
+    seen: set[str] = set()
+    for raw_id in device_ids:
+        device_id = str(raw_id or "").strip()
+        if not device_id or device_id in seen:
+            continue
+        seen.add(device_id)
+        existing = _read_claim(_claim_file(device_id, cdir))
+        if existing is None or _is_expired(existing, now):
+            continue
+        if not tok or tok != existing.get("token"):
+            raise DeviceClaimConflict(
+                f"Device '{device_id}' is claimed by {existing.get('holder')} "
+                f"({existing.get('kind')}) until {existing.get('expires_at')} "
+                f"and cannot {what} without matching --claim-token.",
+                active_claim=_redact(existing),
+            )
+        return _redact(existing)
+    return None

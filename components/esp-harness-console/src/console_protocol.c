@@ -73,6 +73,19 @@ static int s_registry_n = 0;
 
 static bool s_payload_failed = false;
 static bool s_driver_ready = false;
+static console_transport_ops_t s_custom_transport;
+static bool s_has_custom_transport = false;
+
+void console_protocol_set_transport(const console_transport_ops_t *ops)
+{
+    if (ops == NULL) {
+        memset(&s_custom_transport, 0, sizeof(s_custom_transport));
+        s_has_custom_transport = false;
+        return;
+    }
+    s_custom_transport = *ops;
+    s_has_custom_transport = true;
+}
 
 static console_log_buffer_t s_logs;
 static portMUX_TYPE s_log_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -113,6 +126,9 @@ static bool checked_tx(const char *data, size_t len)
     }
     if (!s_driver_ready) {
         return fwrite(data, 1, len, stdout) == len;
+    }
+    if (s_has_custom_transport && s_custom_transport.write_bytes != NULL) {
+        return s_custom_transport.write_bytes(s_custom_transport.ctx, data, len, 1000u);
     }
 #if HARNESS_USE_UART
     int written = uart_write_bytes((uart_port_t)CONFIG_HARNESS_CONSOLE_UART_NUM, data, len);
@@ -445,6 +461,14 @@ static void dispatch_line(char *line)
 
 static bool install_transport_driver(void)
 {
+    if (s_has_custom_transport) {
+        if (s_custom_transport.init != NULL && !s_custom_transport.init(s_custom_transport.ctx)) {
+            ESP_LOGE(TAG, "custom console transport init failed");
+            return false;
+        }
+        s_driver_ready = true;
+        return true;
+    }
 #if HARNESS_USE_UART
     const uart_port_t port = (uart_port_t)CONFIG_HARNESS_CONSOLE_UART_NUM;
     uart_config_t ucfg = {
@@ -482,6 +506,10 @@ static bool install_transport_driver(void)
 
 static int transport_read_bytes(uint8_t *buf, size_t len, TickType_t timeout_ticks)
 {
+    if (s_has_custom_transport && s_custom_transport.read_bytes != NULL) {
+        uint32_t timeout_ms = (uint32_t)pdTICKS_TO_MS(timeout_ticks);
+        return s_custom_transport.read_bytes(s_custom_transport.ctx, buf, len, timeout_ms);
+    }
 #if HARNESS_USE_UART
     return uart_read_bytes((uart_port_t)CONFIG_HARNESS_CONSOLE_UART_NUM, buf, len, timeout_ticks);
 #else

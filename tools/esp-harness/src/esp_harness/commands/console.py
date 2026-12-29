@@ -22,9 +22,12 @@ import argparse
 import json
 import time
 
+from esp_harness.core import board_lock, device_claim
 from esp_harness.core import ports as ports_mod
+from esp_harness.core.config import load_config
 from esp_harness.core.console_session import ConsoleSession
 from esp_harness.exit_codes import (
+    CLAIM_BLOCKED,
     DEVICE_BUSY,
     GENERIC_ERROR,
     OK,
@@ -99,11 +102,23 @@ def add_subparser(sub, add_common_flags) -> None:
         help="Seconds to wait for --wait-evt after OK: arrives (default 2). "
         "Ignored when --wait-evt isn't set.",
     )
+    p.add_argument(
+        "--claim-token",
+        default=None,
+        help="Claim token when target device holds an active standing claim.",
+    )
     add_common_flags(p)
 
 
-def _resolve_port(requested: str | None, output: Output) -> tuple[str | None, int]:
-    return ports_mod.resolve_port(requested, output=output)
+def _resolve_port(requested: str | None, output: Output, *, cfg=None) -> tuple[str | None, int]:
+    return ports_mod.resolve_port(
+        requested,
+        config_port=cfg.port if cfg and cfg.port else None,
+        board=cfg.board if cfg and cfg.board else None,
+        endpoint="console",
+        project_dir=cfg.config_path if cfg else None,
+        output=output,
+    )
 
 
 def _run_repl(session, output: Output) -> int:
@@ -195,28 +210,49 @@ def run(args: argparse.Namespace, output: Output) -> int:
                        error="must pass --cmd or --repl")
         return GENERIC_ERROR
 
-    port, code = _resolve_port(args.port, output)
+    cfg = load_config()
+    port, code = _resolve_port(args.port, output, cfg=cfg)
     if port is None:
         return code
 
+    claim_ids = [x for x in (cfg.board if cfg else None, port) if x]
+    try:
+        device_claim.enforce_if_claimed(
+            claim_ids,
+            token=getattr(args, "claim_token", None),
+            what=f"send console command `{args.cmd or 'repl'}`",
+        )
+    except device_claim.DeviceClaimConflict as exc:
+        output.failure(exit_code=CLAIM_BLOCKED, error=str(exc), details={"active_claim": exc.active_claim})
+        return CLAIM_BLOCKED
+
+    lock_root = cfg.config_path if cfg else None
     if args.repl:
         try:
-            with ConsoleSession(port, baud=args.baud) as session:
-                return _run_repl(session, output)
+            with board_lock.board_lock(port, purpose="console:repl", root=lock_root):
+                with ConsoleSession(port, baud=args.baud) as session:
+                    return _run_repl(session, output)
+        except (board_lock.BoardBusy, board_lock.BoardReserved) as exc:
+            output.failure(exit_code=DEVICE_BUSY, error=str(exc))
+            return DEVICE_BUSY
         except Exception as e:
             output.failure(exit_code=GENERIC_ERROR, error=f"repl: {e}")
             return GENERIC_ERROR
 
     started = time.monotonic()
     try:
-        with ConsoleSession(port, baud=args.baud) as session:
-            resp = session.send(
-                args.cmd,
-                timeout=args.timeout,
-                expect_payload=args.payload,
-                wait_evt=args.wait_evt,
-                evt_timeout=args.evt_timeout,
-            )
+        with board_lock.board_lock(port, purpose="console:cmd", root=lock_root):
+            with ConsoleSession(port, baud=args.baud) as session:
+                resp = session.send(
+                    args.cmd,
+                    timeout=args.timeout,
+                    expect_payload=args.payload,
+                    wait_evt=args.wait_evt,
+                    evt_timeout=args.evt_timeout,
+                )
+    except (board_lock.BoardBusy, board_lock.BoardReserved) as exc:
+        output.failure(exit_code=DEVICE_BUSY, error=str(exc))
+        return DEVICE_BUSY
     except Exception as e:
         msg = str(e)
         if any(k in msg.lower() for k in ("access", "permission", "busy")):

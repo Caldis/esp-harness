@@ -256,6 +256,8 @@ def scaffold_board_pack(
         sdk_lines.append(f"CONFIG_SPIRAM_MODE_{psram_mode.upper()}=y")
     if dual_usb:
         sdk_lines.append("CONFIG_ESP_CONSOLE_UART_DEFAULT=y")
+        sdk_lines.append("CONFIG_HARNESS_CONSOLE_TRANSPORT_UART=y")
+        sdk_lines.append("CONFIG_HARNESS_CONSOLE_UART_NUM=0")
     else:
         sdk_lines.append("CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y")
 

@@ -6,10 +6,11 @@ import re
 import time
 from pathlib import Path
 
-from esp_harness.core import build_identity, git_hygiene, idf_runner
+from esp_harness.core import board_lock, build_identity, device_claim, fast_flash, git_hygiene, hardware_registry, idf_runner
 from esp_harness.core import ports as ports_mod
 from esp_harness.core.config import load_config
 from esp_harness.exit_codes import (
+    CLAIM_BLOCKED,
     DEVICE_BUSY,
     FLASH_FAILED,
     GENERIC_ERROR,
@@ -33,12 +34,14 @@ def add_subparser(sub, add_common_flags) -> None:
     p.add_argument("--profile", choices=["development", "production"], default="development", help="Firmware profile.")
     p.add_argument("--role", default="default", help="Firmware role for git-hygiene scoping.")
     p.add_argument("--allow-dirty-production", action="store_true", help="Explicit local override for production gate.")
+    p.add_argument("--fast", action="store_true", help="Use atomic in-process esptool v5 fast_flash (MD5 skip + sector delta).")
+    p.add_argument("--claim-token", default=None, help="Claim token when target device holds an active standing claim.")
     p.add_argument("--quiet", action="store_true", help="Suppress live output.")
     add_common_flags(p)
 
 
 def _resolve_port(requested: str | None, output: Output, *, project_dir: Path | None = None, board: str | None = None) -> tuple[str | None, int]:
-    return ports_mod.resolve_port(requested, board=board, project_dir=project_dir, output=output)
+    return ports_mod.resolve_port(requested, board=board, endpoint="flash", project_dir=project_dir, output=output)
 
 
 def run(args: argparse.Namespace, output: Output) -> int:
@@ -81,6 +84,87 @@ def run(args: argparse.Namespace, output: Output) -> int:
     if port is None:
         return code
 
+    claim_ids = [x for x in (cfg.board if cfg else None, port) if x]
+    try:
+        device_claim.enforce_if_claimed(
+            claim_ids,
+            token=getattr(args, "claim_token", None),
+            what=f"flash {project.name}",
+        )
+    except device_claim.DeviceClaimConflict as exc:
+        output.failure(exit_code=CLAIM_BLOCKED, error=str(exc), details={"active_claim": exc.active_claim})
+        return CLAIM_BLOCKED
+
+    use_fast = bool(getattr(args, "fast", False))
+    if use_fast:
+        if not fast_flash.is_available():
+            output.failure(
+                exit_code=FLASH_FAILED,
+                error="`--fast` requires esptool v5+. Install with: pip install 'esp-harness[flash]'",
+                details={"port": port, "project": str(project)},
+            )
+            return FLASH_FAILED
+        plan = fast_flash.load_idf_flash_plan(project / "build")
+        if plan is None:
+            output.failure(
+                exit_code=FLASH_FAILED,
+                error=f"Cannot build fast_flash plan from {project / 'build' / 'flasher_args.json'}. Run `esp-harness build` first.",
+                details={"port": port, "project": str(project)},
+            )
+            return FLASH_FAILED
+        expected_mac: str | None = None
+        expected_flash_mb: int | None = None
+        for b in hardware_registry.list_bindings(project):
+            if b.board == (cfg.board if cfg else "") or b.port == port:
+                expected_mac = b.mac or None
+                expected_flash_mb = b.flash_size_mb
+                break
+        live_print = (not args.quiet) and (not output.json_mode)
+        try:
+            with board_lock.board_lock(port, purpose="flash:fast", root=project):
+                res = fast_flash.fast_flash_plan(
+                    port=port,
+                    build_dir=project / "build",
+                    flash_plan=plan,
+                    expected_mac=expected_mac,
+                    expected_flash_mb=expected_flash_mb,
+                    baud=args.baud,
+                    diff_cache_dir=project / ".harness" / "flash-cache",
+                    on_line=(lambda _s, ln: print(ln)) if live_print else None,
+                )
+        except (board_lock.BoardBusy, board_lock.BoardReserved) as exc:
+            output.failure(exit_code=DEVICE_BUSY, error=str(exc), details={"port": port})
+            return DEVICE_BUSY
+        except fast_flash.FastFlashGateError as exc:
+            output.failure(exit_code=FLASH_FAILED, error=str(exc), details={"chip_facts": exc.chip_facts})
+            return FLASH_FAILED
+        except Exception as exc:
+            output.failure(exit_code=FLASH_FAILED, error=f"fast_flash failed: {exc}", details={"port": port})
+            return FLASH_FAILED
+
+        written_bytes = sum(int(x.get("bytes", 0)) for x in res.get("written", []))
+        skipped_bytes = sum(int(x.get("bytes", 0)) for x in res.get("skipped", []))
+        payload = {
+            "mode": "fast_flash",
+            "elapsed_ms": res.get("elapsed_ms", 0),
+            "project": str(project),
+            "port": port,
+            "baud": args.baud,
+            "profile": profile,
+            "wrote_bytes": written_bytes,
+            "skipped_bytes": skipped_bytes,
+            "verified": True,
+            "chip_facts": res.get("chip_facts"),
+            "written": res.get("written", []),
+            "skipped": res.get("skipped", []),
+            "diff_used": res.get("diff_used", []),
+        }
+        output.success(
+            payload,
+            human=f"fast-flashed {written_bytes:,}B (skipped {skipped_bytes:,}B) to {port} in {payload['elapsed_ms']/1000:.1f}s",
+        )
+        return OK
+
     output.info(f"flashing {project} -> {port} @ {args.baud} ({profile})")
 
     live_print = (not args.quiet) and (not output.json_mode)
@@ -93,11 +177,15 @@ def run(args: argparse.Namespace, output: Output) -> int:
             print(line)
 
     try:
-        returncode, all_lines = idf_runner.run_idf_streaming(
-            ["-p", port, "-b", str(args.baud), "flash"],
-            project_dir=project,
-            on_line=on_line,
-        )
+        with board_lock.board_lock(port, purpose="flash", root=project):
+            returncode, all_lines = idf_runner.run_idf_streaming(
+                ["-p", port, "-b", str(args.baud), "flash"],
+                project_dir=project,
+                on_line=on_line,
+            )
+    except (board_lock.BoardBusy, board_lock.BoardReserved) as exc:
+        output.failure(exit_code=DEVICE_BUSY, error=str(exc), details={"port": port})
+        return DEVICE_BUSY
     except idf_runner.EnvError as e:
         output.failure(exit_code=100, error=str(e))
         return 100

@@ -65,6 +65,18 @@ typedef struct {
     const char        *help;
 } console_cmd_t;
 
+/* Optional custom byte transport (e.g. TinyUSB CDC-ACM on single-USB S3 boards
+ * running USB-OTG HID, or a Wi-Fi TCP control socket). Call before
+ * console_protocol_init() to bypass the built-in UART / USB-Serial-JTAG driver. */
+typedef struct {
+    bool (*init)(void *ctx);
+    int  (*read_bytes)(void *ctx, uint8_t *buf, size_t len, uint32_t timeout_ms);
+    bool (*write_bytes)(void *ctx, const char *data, size_t len, uint32_t timeout_ms);
+    void *ctx;
+} console_transport_ops_t;
+
+void console_protocol_set_transport(const console_transport_ops_t *ops);
+
 /* Start serial input listener task + register built-in commands.
  * Call once at startup, after registering application commands (or anytime —
  * console_protocol_register is safe before and after init on single-core setup,

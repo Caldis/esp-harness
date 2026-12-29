@@ -7,13 +7,13 @@
 
 # esp-harness
 
-**AI-driven dev-loop scaffold for ESP-IDF + LVGL projects.**
+**Business-agnostic AI-driven hardware-in-the-loop scaffold for ESP-IDF projects (headless & LVGL).**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/Caldis/esp-harness/sim-diff.yml?branch=master&label=sim+diff)](https://github.com/Caldis/esp-harness/actions/workflows/sim-diff.yml)
 [![release](https://img.shields.io/github/v/tag/Caldis/esp-harness?label=release&color=b8431a)](https://github.com/Caldis/esp-harness/releases)
 [![license](https://img.shields.io/github/license/Caldis/esp-harness?color=344a36)](./LICENSE)
-[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v6.0%2B-1c1814)](https://docs.espressif.com/projects/esp-idf/)
-[![LVGL](https://img.shields.io/badge/LVGL-9.x-1c1814)](https://lvgl.io/)
+[![ESP-IDF](https://img.shields.io/badge/ESP--IDF-v5.0%2B%20%7C%20v6.0-1c1814)](https://docs.espressif.com/projects/esp-idf/)
+[![Microkernel](https://img.shields.io/badge/core-zero--UI%20pyserial--only-1c1814)](./tools/esp-harness/pyproject.toml)
 [![docs](https://img.shields.io/badge/docs-homepage-b8431a)](https://caldis.github.io/esp-harness/)
 [![contributions](https://img.shields.io/badge/contributions-welcome-b8431a)](./.github/CONTRIBUTING.md)
 
@@ -40,10 +40,10 @@ You get:
 
 | Layer | What it gives you |
 |---|---|
-| 🪛 **`aurora-harness`** C component | Line-protocol console (`OK:` / `ERR:` / `EVT:` + payload framing) · LVGL scene framework · toast / progress overlays · default `?stat` / `scene` / `tap` / `swipe` / `?dump` commands. Drop into any ESP-IDF + LVGL project. |
-| 🐍 **`esp-harness`** Python CLI | One discovery surface (`manifest --json` enumerates everything). Build / flash / monitor / sim diff / bench compare / scaffold new project / env doctor / pytest integration. |
-| 🌌 **Aurora** reference firmware | 20 scenes exercising every onboard peripheral of the Waveshare ESP32-S3-Touch-AMOLED-2.16. The proof, the worked example, the visual regression baseline. |
-| 🖥️ **Host LVGL simulator** | Pure-UI iteration in ~5 s on your laptop, no flashing. Visual regression via `sim diff` on every PR. |
+| 🪛 **Zero-LVGL C Components** | `esp-harness-console` (`OK:` / `ERR:` / `EVT:` + payload framing + pluggable transport), `esp-harness-hid`, `esp-harness-probe`, `esp-harness-nvs`, `esp-harness-ota`, `esp-harness-util`. |
+| 🐍 **`esp-harness` Microkernel CLI & Plugins** | Core dependency strictly `pyserial`. Dynamic hardware plugins (`usb-hid`, `display-lvgl`, `audio`, `can-bus`, `bench-perf` + local directory plugins), `manifest --json` v2, `pytest11` fixtures, `fast_flash`, `device_claim`, `board_lock`, `git_hygiene`. |
+| 🧩 **Board Packs (`boards/`)** | Reusable `board.json` v2 + `sdkconfig.board` definitions (`esp32_s3_devkitc_dual_usb`, `waveshare_s3_zero`, `waveshare_lcd_1_85c_v2`, `waveshare_amoled_1_75_b`, `esp32_s3_touch_amoled_2_16`). |
+| 🌌 **Optional Display / Sim Layer** | `esp-harness-ui` (LVGL 9 scene framework + overlays), Aurora 20-scene reference firmware, and host SDL2 visual regression simulator (`sim-base/`). |
 
 ## Quickstart (30 seconds)
 
@@ -179,7 +179,7 @@ loop needs.
 
 | | |
 |---|---|
-| **Current release** | `v4.0.0` (2026-05-22) — **adversarial-training convergence** (round-6 hit 0 critical). Pre-release [smoke gate](./tools/smoke.ps1) at 22/22 + [smoke.sh](./tools/smoke.sh) at 6/6 cross-platform host gates. See [`CHANGELOG.md`](./CHANGELOG.md). Release process: [`RELEASING.md`](./RELEASING.md). |
+| **Current release** | `v4.0.0` (2026-12-28) — **business-agnostic microkernel, pluggable hardware plugins, Board Packs, zero-LVGL HID/probe/NVS/console components, and `pytest11` HIL runtime**. Verify parity and gates with `python tools/release.py --check --run-gates`. See [`CHANGELOG.md`](./CHANGELOG.md) and [`docs/migrations/v3-to-v4.md`](./docs/migrations/v3-to-v4.md). |
 | **Hardware tested** | Waveshare ESP32-S3-Touch-AMOLED-2.16 (Aurora demo). Other boards: bring-up clear from [`PORTING.md`](./components/aurora-harness/PORTING.md), PRs welcomed. |
 | **Component Registry** | aurora-harness `idf_component.yml` is registry-ready; published version pending. |
 | **CI** | GitHub Actions on every push / PR — sim diff against 13 host-renderable scenes (of 20 total) + 3 integration tests. |

@@ -242,18 +242,27 @@ def lookup_local_port(
         return None
 
     ep = chosen.flash_endpoint if endpoint == "flash" else chosen.console_endpoint
+    has_live_identity = bool(
+        chosen.serial_number
+        or chosen.mac
+        or (ep and (ep.usb_serial or ep.location))
+    )
+
+    # Prefer live MAC / USB serial / USB location match when identity metadata exists,
+    # falling back to static cached endpoint/board port inside `match_live_port`.
+    if has_live_identity:
+        try:
+            from esp_harness.core.ports import list_all_ports
+            matched = match_live_port(chosen, list_all_ports(), endpoint=endpoint)
+            if matched:
+                return matched
+        except Exception:
+            pass
+
     if ep and ep.port:
         return ep.port
     if chosen.port:
         return chosen.port
-
-    # Dynamic lookup by MAC / USB serial against currently connected ports
-    if chosen.serial_number or chosen.mac:
-        try:
-            from esp_harness.core.ports import list_all_ports
-            return match_live_port(chosen, list_all_ports(), endpoint=endpoint)
-        except Exception:
-            return None
     return None
 
 

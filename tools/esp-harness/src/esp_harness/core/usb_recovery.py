@@ -21,9 +21,21 @@ SETTLE_SECONDS = 0.2
 
 
 def _default_backend() -> tuple[Any, Any]:
-    from esp_pylib.serial_reset import usb_jtag_bootloader_reset  # type: ignore[import-not-found]
-    from esptool.targets.esp32s3 import ESP32S3ROM  # type: ignore[import-not-found]
-    return usb_jtag_bootloader_reset, ESP32S3ROM
+    try:
+        from esptool.reset import USBJTAGSerialReset  # type: ignore[import-not-found]
+        from esptool.targets.esp32s3 import ESP32S3ROM  # type: ignore[import-not-found]
+
+        return (lambda conn: USBJTAGSerialReset(conn)()), ESP32S3ROM
+    except ImportError:
+        try:
+            from esp_pylib.serial_reset import usb_jtag_bootloader_reset  # type: ignore[import-not-found]
+            from esptool.targets.esp32s3 import ESP32S3ROM  # type: ignore[import-not-found]
+
+            return usb_jtag_bootloader_reset, ESP32S3ROM
+        except ImportError as exc:
+            raise RuntimeError(
+                "esptool is required for `recover`. Install with: pip install 'esp-harness[flash]'"
+            ) from exc
 
 
 def recover_usb_jtag(

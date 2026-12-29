@@ -2,8 +2,9 @@
 
 Registered automatically when `esp-harness` is installed. Any consumer project
 (headless USB-HID mouse tester, vehicle telemetry bench, or display dashboard)
-can request `harness_config`, `harness_port`, `harness_session`, or `harness_ledger`
-directly in pytest functions without writing serial/port boilerplate.
+can request `harness_config`, `harness_port`, `harness_session`,
+`harness_persistent_session`, or `harness_ledger` directly in pytest functions
+without writing serial/port boilerplate.
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from typing import Any, Iterator
 
 import pytest
 
+from esp_harness.client import SessionHandle, open_persistent_session
 from esp_harness.core.config import HarnessConfig, load_config
 from esp_harness.core.console_session import ConsoleSession
 from esp_harness.core.perf_ledger import compare_against_baseline, load_json_file
@@ -38,6 +40,7 @@ def harness_port(request: Any, harness_config: HarnessConfig | None) -> str:
         explicit,
         config_port=harness_config.port if harness_config and harness_config.port else None,
         board=harness_config.board if harness_config and harness_config.board else None,
+        endpoint="console",
         project_dir=harness_config.config_path if harness_config else None,
         emit_failure=False,
     )
@@ -50,6 +53,14 @@ def harness_port(request: Any, harness_config: HarnessConfig | None) -> str:
 def harness_session(request: Any, harness_port: str) -> Iterator[ConsoleSession]:
     baud = int(request.config.getoption("--harness-baud"))
     with ConsoleSession(harness_port, baud=baud) as session:
+        yield session
+
+
+@pytest.fixture(scope="session")
+def harness_persistent_session(request: Any, harness_port: str) -> Iterator[SessionHandle]:
+    """Persistent bidirectional session supporting concurrent writes and async `EVT:` streams."""
+    baud = int(request.config.getoption("--harness-baud"))
+    with open_persistent_session(harness_port, baud=baud) as session:
         yield session
 
 
