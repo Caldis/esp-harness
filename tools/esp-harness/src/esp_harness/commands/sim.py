@@ -242,6 +242,12 @@ def add_subparser(sub, add_common_flags) -> None:
                     help="Output directory (created if missing).")
     add_common_flags(sr)
 
+    # Accept --bin / --project either before or after the subcommand
+    # (e.g. both `sim --bin X diff` and `sim diff --bin X`).
+    for child in (ss, sd, su, sr):
+        child.add_argument("--bin", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        child.add_argument("--project", type=Path, default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+
 
 def run(args: argparse.Namespace, output: Output) -> int:
     binary = _resolve_sim_binary(args.bin, args.project)
