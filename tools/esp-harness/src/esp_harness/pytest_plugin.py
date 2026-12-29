@@ -49,14 +49,14 @@ def harness_port(request: Any, harness_config: HarnessConfig | None) -> str:
     return port
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="function")
 def harness_session(request: Any, harness_port: str) -> Iterator[ConsoleSession]:
     baud = int(request.config.getoption("--harness-baud"))
     with ConsoleSession(harness_port, baud=baud) as session:
         yield session
 
 
-@pytest.fixture(scope="session")
+@pytest.fixture(scope="function")
 def harness_persistent_session(request: Any, harness_port: str) -> Iterator[SessionHandle]:
     """Persistent bidirectional session supporting concurrent writes and async `EVT:` streams."""
     baud = int(request.config.getoption("--harness-baud"))

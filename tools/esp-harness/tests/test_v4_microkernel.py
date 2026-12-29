@@ -746,3 +746,83 @@ int main(void) {
     assert comp.returncode == 0, comp.stderr
     run = subprocess.run([str(exe)], capture_output=True, text=True)
     assert run.returncode == 0 and "FB_DUMP_OK" in run.stdout
+
+
+def test_flash_auto_handoff_from_custom_tinyusb_vid(monkeypatch):
+    """Verify `flash` sends `?bootloader` and waits for Tier A `0x303A` on custom-VID TinyUSB ports."""
+    from esp_harness.commands import flash as flash_cmd
+    from esp_harness.core import console_session, ports as ports_mod
+    from esp_harness.output import Output
+
+    calls: list[str] = []
+    scan_idx = {"n": 0}
+    custom_port = ports_mod.PortInfo(
+        port="/dev/cu.usbmodem101", description="Mos Bench", vid=0x046D, pid=0xBEE2,
+        serial_number="B8:1F:3F:CF:86:F4", manufacturer="Logitech", product="Mos Bench",
+        location=None, hwid="USB", tier="unknown", chip_guess=None,
+    )
+    rom_port = ports_mod.PortInfo(
+        port="/dev/cu.usbmodem102", description="USB JTAG/serial", vid=0x303A, pid=0x1001,
+        serial_number="B8:1F:3F:CF:86:F4", manufacturer="Espressif", product="USB JTAG",
+        location=None, hwid="USB", tier="A", chip_guess="USB-Serial/JTAG",
+    )
+
+    def fake_list_all():
+        scan_idx["n"] += 1
+        return [custom_port] if scan_idx["n"] == 1 else [rom_port]
+
+    class FakeResp:
+        ok = True
+
+    class FakeSession:
+        def __init__(self, port, baud=115200):
+            self.port = port
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def send(self, cmd, timeout=2.0):
+            calls.append(cmd)
+            return FakeResp()
+
+    monkeypatch.setattr(ports_mod, "list_all_ports", fake_list_all)
+    monkeypatch.setattr(console_session, "ConsoleSession", FakeSession)
+    monkeypatch.setattr(flash_cmd.time, "sleep", lambda _s: None)
+
+    out = Output(json_mode=True)
+    new_port = flash_cmd._prepare_tinyusb_bootloader_if_needed("/dev/cu.usbmodem101", output=out, wait_timeout=1.0)
+    assert calls == ["?bootloader"]
+    assert new_port == "/dev/cu.usbmodem102"
+
+
+def test_session_handle_context_manager_does_not_spawn_duplicate_reader():
+    """`with open_persistent_session(...)` must keep open() idempotent (single reader thread)."""
+    from esp_harness.client import SessionHandle, _BaseTransport
+
+    class DummyTransport(_BaseTransport):
+        def __init__(self):
+            self.opens = 0
+            self.opened = False
+        def open(self):
+            self.opens += 1
+            self.opened = True
+        def close(self):
+            self.opened = False
+        def is_open(self):
+            return self.opened
+        def write_line(self, line: str):
+            pass
+        def read_chunk(self, timeout_s: float) -> bytes:
+            import time
+            time.sleep(0.02)
+            return b""
+
+    tr = DummyTransport()
+    h = SessionHandle(tr)
+    h.open()
+    first_thread = h._reader_thread
+    with h as entered:
+        assert entered is h
+        assert h._reader_thread is first_thread
+        assert tr.opens == 1
+    assert not h.is_open

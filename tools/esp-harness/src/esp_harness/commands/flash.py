@@ -44,6 +44,60 @@ def _resolve_port(requested: str | None, output: Output, *, project_dir: Path | 
     return ports_mod.resolve_port(requested, board=board, endpoint="flash", project_dir=project_dir, output=output)
 
 
+def _prepare_tinyusb_bootloader_if_needed(
+    port: str,
+    *,
+    output: Output,
+    wait_timeout: float = 6.0,
+) -> str:
+    """Auto-handoff a running single-USB TinyUSB device (custom VID, tier=='unknown')
+    into native Espressif ROM download mode (`0x303A`) before running esptool."""
+    all_ports = ports_mod.list_all_ports()
+    current = next((p for p in all_ports if p.port == port), None)
+    if current is None or current.tier in ("A", "B"):
+        return port
+
+    target_serial = (current.serial_number or "").strip().lower()
+    if current.vid is not None and current.pid is not None:
+        output.info(
+            f"custom USB device on {port} (VID=0x{current.vid:04X} PID=0x{current.pid:04X}); "
+            "requesting ROM bootloader via ?bootloader..."
+        )
+    else:
+        output.info(f"custom USB device on {port}; requesting ROM bootloader via ?bootloader...")
+
+    triggered = False
+    try:
+        from esp_harness.core.console_session import ConsoleSession
+
+        with ConsoleSession(port, baud=115200) as sess:
+            resp = sess.send("?bootloader", timeout=2.0)
+            triggered = resp.ok
+    except Exception:
+        triggered = False
+
+    if not triggered:
+        try:
+            from esp_harness.core.serial_io import open_serial
+
+            ser = open_serial(port, baud=1200, read_timeout=0.1, write_timeout=0.5, no_reset=True, settle_ms=80)
+            ser.close()
+        except Exception:
+            pass
+
+    deadline = time.monotonic() + wait_timeout
+    while time.monotonic() < deadline:
+        time.sleep(0.25)
+        for p in ports_mod.list_all_ports():
+            if p.tier != "A":
+                continue
+            if target_serial and (p.serial_number or "").strip().lower() == target_serial:
+                return p.port
+            if not target_serial:
+                return p.port
+    return port
+
+
 def run(args: argparse.Namespace, output: Output) -> int:
     project = Path(args.project).resolve()
     cfg = load_config(project)
@@ -94,6 +148,8 @@ def run(args: argparse.Namespace, output: Output) -> int:
     except device_claim.DeviceClaimConflict as exc:
         output.failure(exit_code=CLAIM_BLOCKED, error=str(exc), details={"active_claim": exc.active_claim})
         return CLAIM_BLOCKED
+
+    port = _prepare_tinyusb_bootloader_if_needed(port, output=output)
 
     use_fast = bool(getattr(args, "fast", False))
     if use_fast:

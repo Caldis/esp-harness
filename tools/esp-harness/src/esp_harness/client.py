@@ -317,13 +317,20 @@ class SessionHandle:
 
     # ── lifecycle ─────────────────────────────────────────────────
     def open(self) -> None:
-        self._transport.open()
-        self._stop.clear()
-        self._closed = False
-        self._reader_thread = threading.Thread(
-            target=self._read_loop, name="esp-harness-reader", daemon=True,
-        )
-        self._reader_thread.start()
+        with self._lock:
+            if (
+                self._reader_thread is not None
+                and self._reader_thread.is_alive()
+                and not self._closed
+            ):
+                return
+            self._transport.open()
+            self._stop.clear()
+            self._closed = False
+            self._reader_thread = threading.Thread(
+                target=self._read_loop, name="esp-harness-reader", daemon=True,
+            )
+            self._reader_thread.start()
 
     def close(self) -> None:
         self._stop.set()
