@@ -130,6 +130,9 @@ add_executable(aurora_sim
 )
 
 target_link_libraries(aurora_sim PRIVATE ${SDL2_LIBRARIES})
+if(UNIX AND NOT APPLE)
+    target_link_libraries(aurora_sim PRIVATE m)
+endif()
 
 if(WIN32 AND DEFINED SDL2_BINDIR)
     add_custom_command(TARGET aurora_sim POST_BUILD
