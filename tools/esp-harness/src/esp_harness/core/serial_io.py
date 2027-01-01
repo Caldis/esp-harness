@@ -10,6 +10,7 @@ Critically: no terminal, no user input, no hanging. Open → drain → close →
 from __future__ import annotations
 
 import re
+import sys
 import time
 from dataclasses import dataclass
 
@@ -42,6 +43,10 @@ def open_serial(
 
     Constructing Serial() with port=None lets us deassert DTR/RTS *before*
     open(), preventing USB-Serial/JTAG from rebooting the chip on connect.
+    After open(), always clear RTS before DTR (or atomically via TIOCMBIC on
+    POSIX): on macOS AppleUSBCDC, open() raises both DTR=1 and RTS=1, so
+    dropping DTR first briefly hits (DTR=0, RTS=1) which pulses CHIP_RESET on
+    ESP32-S3 USB-Serial/JTAG.
     """
     ser = serial.Serial()
     ser.port = port
@@ -49,15 +54,37 @@ def open_serial(
     ser.timeout = read_timeout
     ser.write_timeout = write_timeout
     if no_reset:
-        ser.dtr = False
-        ser.rts = False
+        # On POSIX/macOS, pyserial.Serial.open() applies _update_dtr_state() BEFORE
+        # _update_rts_state(). Setting dtr=False before open() causes macOS AppleUSBCDC
+        # (which raises DTR=1, RTS=1 on os.open()) to briefly hit (DTR=0, RTS=1) and
+        # trigger CHIP_RESET on ESP32-S3 USB-Serial-JTAG. Keep DTR high while dropping
+        # RTS during open(), then clear both bits atomically via TIOCMBIC.
+        if sys.platform != "win32":
+            ser.dtr = True
+            ser.rts = False
+        else:
+            ser.rts = False
+            ser.dtr = False
     ser.open()
     if no_reset:
+        cleared_atomically = False
         try:
-            ser.dtr = False
-            ser.rts = False
+            import array
+            import fcntl
+            import termios
+
+            if hasattr(termios, "TIOCMBIC") and hasattr(ser, "fileno"):
+                bits = array.array("i", [termios.TIOCM_RTS | termios.TIOCM_DTR])
+                fcntl.ioctl(ser.fileno(), termios.TIOCMBIC, bits, True)
+                cleared_atomically = True
         except Exception:
-            pass
+            cleared_atomically = False
+        if not cleared_atomically:
+            try:
+                ser.rts = False
+                ser.dtr = False
+            except Exception:
+                pass
     if settle_ms > 0:
         time.sleep(settle_ms / 1000.0)
     if flush_input:
