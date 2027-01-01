@@ -10,7 +10,7 @@ Please skim, in this order:
 
 1. [`README.md`](../README.md) — what the project is
 2. [`docs/manifesto.md`](../docs/manifesto.md) — what we believe + what we won't do
-3. [`AGENT.md`](../AGENT.md) — where things go (the file-placement decision table)
+3. [`AGENTS.md`](../AGENTS.md) — repository layout and engineering rules
 4. The README of whichever directory you're about to touch
 
 If your idea is in the "we won't do" list of the manifesto, you'll save
